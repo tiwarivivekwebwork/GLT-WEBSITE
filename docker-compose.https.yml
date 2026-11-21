@@ -1,0 +1,28 @@
+# Production HTTPS:  DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.https.yml up -d
+# Point the domain's DNS at this server and open ports 80 and 443. The app itself is no longer reachable directly.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+  app:
+    ports: !reset []
+    expose:
+      - "8000"
+    environment:
+      TRUST_PROXY: "true"
+      FORCE_HTTPS: "true"
+
+volumes:
+  caddy_data:
+  caddy_config:

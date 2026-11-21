@@ -1,0 +1,15 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pymongo>=4.8
+PyJWT>=2.9
+bcrypt>=4.2
+python-dotenv>=1.0
+python-multipart>=0.0.9
+httpx>=0.27
+python-docx>=1.1
+pymupdf>=1.24.3
+langchain-text-splitters>=0.3
+email-validator>=2.1
+mongomock>=4.1
+redis>=5.0
+cryptography>=42.0

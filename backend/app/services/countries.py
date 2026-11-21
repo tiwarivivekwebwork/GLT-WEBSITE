@@ -1,0 +1,180 @@
+"""Country-specific identity rules for professional verification (KYC).
+
+Each country lists the ID documents it accepts, how the number must look (format + checksum where one exists), how a
+phone number must look, and which bar bodies an advocate may belong to. These are *format and checksum* checks only —
+they catch typos and made-up numbers; real assurance is the document upload plus human review (see README).
+To add a country, add one entry to COUNTRIES. Nothing else needs to change.
+"""
+import re
+from dataclasses import dataclass
+from typing import Callable
+
+DEFAULT_COUNTRY = "IN"
+OTHER = "XX"          # "Other country": passport + international phone number only
+OTHER_BAR = "Other bar association / law society"
+
+
+def _luhn(number: str) -> bool:
+    total = 0
+    for i, ch in enumerate(reversed(number)):
+        d = int(ch)
+        if i % 2:
+            d *= 2
+            d -= 9 if d > 9 else 0
+        total += d
+    return total % 10 == 0
+
+
+def _emirates_id(n: str) -> bool:
+    return bool(re.fullmatch(r"784\d{12}", n)) and _luhn(n)
+
+
+def _sg_nric(n: str) -> bool:
+    if not re.fullmatch(r"[STFGM]\d{7}[A-Z]", n):
+        return False
+    if n[0] == "M":                       # newer series: format only
+        return True
+    total = sum(int(d) * w for d, w in zip(n[1:8], (2, 7, 6, 5, 4, 3, 2))) + (4 if n[0] in "TG" else 0)
+    table = "JZIHGFEDCBA" if n[0] in "ST" else "XWUTRQPNMLK"
+    return n[8] == table[total % 11]
+
+
+def _rx(pattern: str) -> Callable[[str], bool]:
+    rx = re.compile(pattern)
+    return lambda n: bool(rx.fullmatch(n))
+
+
+@dataclass(frozen=True)
+class IdType:
+    id: str
+    label: str            # shown to the user
+    placeholder: str
+    hint: str
+    check: Callable[[str], bool]
+    format_name: str = ""  # used in the error message
+
+
+def _passport(pattern: str, example: str) -> IdType:
+    return IdType("passport", "Passport", example, "As printed on the passport photo page.", _rx(pattern), "Passport number")
+
+
+GENERIC_ID = _rx(r"[A-Z0-9]{5,20}")
+
+COUNTRIES: dict[str, dict] = {
+    "IN": {
+        "name": "India", "dial": "91", "phone_len": (10, 10), "phone_example": "9876543210", "strip_zero": False,
+        "ids": [  # PAN and Aadhaar keep their full existing validation in kyc.py (PAN format, Aadhaar Verhoeff checksum)
+            IdType("pan", "PAN card", "ABCPD1234E", "10 characters, individual PAN.", _rx(r"[A-Z]{3}P[A-Z]\d{4}[A-Z]"), "PAN"),
+            IdType("aadhaar", "Aadhaar", "12-digit number", "12 digits.", _rx(r"[2-9]\d{11}"), "Aadhaar"),
+            _passport(r"[A-Z]\d{7}", "A1234567"),
+        ],
+        "bars": [],  # uses the State Bar Councils list in kyc.py
+    },
+    "US": {
+        "name": "United States", "dial": "1", "phone_len": (10, 10), "phone_example": "+1 415 555 0132", "strip_zero": False,
+        "ids": [_passport(r"[A-Z]?\d{8,9}", "123456789"),
+                IdType("driver_licence", "Driver's licence / state ID", "D1234567", "Number printed on the card (5–20 letters/digits).", GENERIC_ID, "ID number")],
+        "bars": ["State Bar (United States)", "American Bar Association member"],
+    },
+    "GB": {
+        "name": "United Kingdom", "dial": "44", "phone_len": (10, 10), "phone_example": "+44 7700 900123", "strip_zero": True,
+        "ids": [_passport(r"\d{9}", "123456789"),
+                IdType("driving_licence", "Driving licence", "MORGA657054SM9IJ", "16 characters from the front of the photocard.",
+                       _rx(r"[A-Z9]{5}\d{6}[A-Z9]{2}\d[A-Z]{2}"), "Driving licence number")],
+        "bars": ["Bar Standards Board (England & Wales)", "Law Society of England and Wales", "Law Society of Scotland", "Faculty of Advocates (Scotland)"],
+    },
+    "CA": {
+        "name": "Canada", "dial": "1", "phone_len": (10, 10), "phone_example": "+1 416 555 0132", "strip_zero": False,
+        "ids": [_passport(r"[A-Z]{2}\d{6}", "AB123456"),
+                IdType("driver_licence", "Driver's licence / provincial ID", "A1234-56789-01234", "Number printed on the card (5–20 letters/digits).", GENERIC_ID, "ID number")],
+        "bars": ["Law Society of Ontario", "Barreau du Québec", "Law Society of British Columbia", "Law Society of Alberta", "Federation of Law Societies of Canada member"],
+    },
+    "AU": {
+        "name": "Australia", "dial": "61", "phone_len": (9, 9), "phone_example": "+61 412 345 678", "strip_zero": True,
+        "ids": [_passport(r"[A-Z]{1,2}\d{7}", "N1234567"),
+                IdType("driver_licence", "Driver's licence", "12345678", "Number printed on the card (5–20 letters/digits).", GENERIC_ID, "Licence number")],
+        "bars": ["Law Society of New South Wales", "Law Institute of Victoria", "Queensland Law Society", "Law Council of Australia member"],
+    },
+    "AE": {
+        "name": "United Arab Emirates", "dial": "971", "phone_len": (9, 9), "phone_example": "+971 50 123 4567", "strip_zero": True,
+        "ids": [IdType("emirates_id", "Emirates ID", "784-1990-1234567-1", "15 digits starting 784.", _emirates_id, "Emirates ID"),
+                _passport(r"[A-Z0-9]{7,9}", "A1234567")],
+        "bars": ["Ministry of Justice (UAE) legal practitioner register", "Dubai Legal Affairs Department"],
+    },
+    "SG": {
+        "name": "Singapore", "dial": "65", "phone_len": (8, 8), "phone_example": "+65 8123 4567", "strip_zero": False,
+        "ids": [IdType("nric", "NRIC / FIN", "S1234567D", "Letter, 7 digits, check letter.", _sg_nric, "NRIC / FIN"),
+                _passport(r"[A-Z]\d{7}[A-Z]", "E1234567K")],
+        "bars": ["Law Society of Singapore", "Singapore Academy of Law"],
+    },
+    "DE": {
+        "name": "Germany", "dial": "49", "phone_len": (10, 11), "phone_example": "+49 151 2345 6789", "strip_zero": True,
+        "ids": [IdType("national_id", "Personalausweis (ID card)", "L01X00T47", "9 characters from the card.", _rx(r"[CFGHJKLMNPRTVWXYZ0-9]{9}"), "ID card number"),
+                _passport(r"[CFGHJKLMNPRTVWXYZ0-9]{9}", "C01X00T47")],
+        "bars": ["Rechtsanwaltskammer (regional bar)", "Bundesrechtsanwaltskammer member"],
+    },
+    OTHER: {
+        "name": "Other country", "dial": "", "phone_len": (7, 14), "phone_example": "+<country code> <number>", "strip_zero": False,
+        "ids": [_passport(r"[A-Z0-9]{6,12}", "AB1234567")],
+        "bars": [],
+    },
+}
+
+
+def country_of(value: str | None) -> str:
+    code = (value or DEFAULT_COUNTRY).strip().upper()
+    return code if code in COUNTRIES else ""
+
+
+def id_types(country: str) -> list[IdType]:
+    return COUNTRIES[country]["ids"]
+
+
+def find_id(country: str, id_type: str) -> IdType | None:
+    return next((i for i in id_types(country) if i.id == (id_type or "").lower()), None)
+
+
+def id_label(country: str | None, id_type: str) -> str:
+    c = country_of(country) or DEFAULT_COUNTRY
+    found = find_id(c, id_type)
+    return found.label if found else (id_type or "").replace("_", " ").upper()
+
+
+def bar_bodies(country: str) -> list[str]:
+    return COUNTRIES[country]["bars"] + [OTHER_BAR]
+
+
+def normalize_phone(country: str, raw: str) -> str | None:
+    """Digits of the phone number in a canonical form, or None when it is not valid for the country.
+    India keeps its historic 10-digit form; every other country is stored as +<country code><number>."""
+    cfg = COUNTRIES[country]
+    s = re.sub(r"[\s\-().]", "", raw or "")
+    if not re.fullmatch(r"\+?\d+", s):
+        return None
+    lo, hi = cfg["phone_len"]
+    if country == "IN":
+        s = s[3:] if s.startswith("+91") else s[2:] if s.startswith("91") and len(s) == 12 else s
+        return s if re.fullmatch(r"[6-9]\d{9}", s) else None
+    if country == OTHER:
+        digits = s[1:] if s.startswith("+") else s[2:] if s.startswith("00") else ""
+        return f"+{digits}" if digits.isdigit() and lo + 1 <= len(digits) <= 15 else None
+    dial = cfg["dial"]
+    if s.startswith("00"):
+        s = "+" + s[2:]
+    if s.startswith("+"):
+        if not s[1:].startswith(dial):
+            return None
+        national = s[1 + len(dial):]
+    else:
+        national = s
+    if cfg["strip_zero"] and national.startswith("0"):
+        national = national[1:]
+    return f"+{dial}{national}" if lo <= len(national) <= hi else None
+
+
+def catalogue() -> list[dict]:
+    """What the sign-up form needs to render for every country (no validators, just labels and examples)."""
+    return [{
+        "code": code, "name": c["name"], "dial": c["dial"], "phone_example": c["phone_example"],
+        "id_types": [{"id": i.id, "label": i.label, "placeholder": i.placeholder, "hint": i.hint} for i in c["ids"]],
+    } for code, c in sorted(COUNTRIES.items(), key=lambda kv: (kv[0] == OTHER, kv[1]["name"]))]
