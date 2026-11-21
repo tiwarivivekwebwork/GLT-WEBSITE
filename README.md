@@ -9,11 +9,16 @@
 3. Open **http://localhost:8000**
 
 Without Docker: run `./start.sh` (Mac/Linux) or `start.bat` (Windows). This needs MongoDB on `localhost:27017` (or set `MONGODB_URI` in `.env`).
-Dev mode with hot reload: `uvicorn app.main:app --reload` in `backend/` and `npm run dev` in `frontend/` (http://localhost:5173).
+
+Dev mode with hot reload: run `uvicorn app.main:app --reload` in `backend/` and `npm run dev` in `frontend/` (http://localhost:5173).
 
 ## What's in it
 
-**Landing page** with a **Sign in** dropdown offering four sign-ins: **Customer**, and three professional types — **Certified Translator**, **Court Certified Translator** and **Advocate Translator** (each also has Create account). **Sign-up is e-mail verified:** a 6-digit code is sent to the address (printed in the backend terminal until you set `SMTP_*`; turn off with `EMAIL_VERIFICATION=false`), and disposable-mail domains are refused. Separate, non-overlapping portals:
+**Landing page** with a **Sign in** dropdown offering four sign-ins: **Customer**, and three professional types — **Certified Translator**, **Court Certified Translator** and **Advocate Translator** (each also has Create account).
+
+**Sign-up is e-mail verified:** a 6-digit code is sent to the address (printed in the backend terminal until you set `SMTP_*`; turn off with `EMAIL_VERIFICATION=false`), and disposable-mail domains are refused.
+
+Separate, non-overlapping portals:
 
 | Customer portal | Translator / advocate portal |
 |---|---|
@@ -26,6 +31,7 @@ Dev mode with hot reload: `uvicorn app.main:app --reload` in `backend/` and `npm
 **Flow:** upload → whole document translated in the same format/layout → **pay (dummy checkout)** → download → a **pop-up** offers *Certified*, *Court Certified* or *Advocate Translator* (priced per page) → the request lands on the advocate job board → a verified advocate accepts, uploads the certified file and earns **70%** → the customer downloads it.
 
 ### The three professional types
+
 | Type | Takes these jobs | Also gets | KYC credential |
 |---|---|---|---|
 | Certified Translator | Certified | – | Certifying body + certificate/membership number + certificate |
@@ -35,52 +41,133 @@ Dev mode with hot reload: `uvicorn app.main:app --reload` in `backend/` and `npm
 All three also submit PAN or Aadhaar and an ID proof. These rules are easy to change: job eligibility in `backend/app/pricing.py` (`PROVIDER_TYPES`), credentials in `backend/app/services/kyc.py` (`CREDENTIALS`). Accounts created before this change are treated as Advocate Translators.
 
 ### Chunking (LangChain text splitter)
+
 Content is split with `RecursiveCharacterTextSplitter` from the `langchain-text-splitters` package (`backend/app/services/chunking.py`), which cuts at the most natural boundary that fits — paragraph, line, sentence, clause, word:
+
 - **Translation:** any passage over 2,000 characters is split into chunks (no overlap, so nothing is duplicated), translated, and re-joined with the original spacing and paragraph breaks. A guard falls back to a plain word-boundary split if the text could not be rebuilt exactly. Formatting-tagged passages are never cut.
 - **Chatbot:** `company.md` sections are split into 700-character chunks with 100 characters of overlap, so answers come from the precise passage.
 
 ### Dummy payments
-No money moves. Card or UPI checkout is simulated and every outcome is testable: card `4242 4242 4242 4242` succeeds, `4000 0000 0000 0002` is declined, `4000 0000 0000 9995` has insufficient funds; UPI `fail@upi` is declined. Only the last 4 digits are stored. Set `PAYMENT_REQUIRED=false` to skip payment while testing. Prices live in `backend/app/pricing.py`.
+
+No money moves. Card or UPI checkout is simulated and every outcome is testable:
+
+- Card `4242 4242 4242 4242` succeeds.
+- Card `4000 0000 0000 0002` is declined.
+- Card `4000 0000 0000 9995` has insufficient funds.
+- UPI `fail@upi` is declined.
+
+Only the last 4 digits are stored. Set `PAYMENT_REQUIRED=false` to skip payment while testing. Prices live in `backend/app/pricing.py`.
 
 ### Accuracy indicator (truthful by design)
-No machine translation can be proven 100% accurate, so the score is an **estimate built from checks that actually run**: completeness, numbers/dates preserved, correct script, formatting kept (+ the AI's own self-assessment at a low weight). It is capped at 97, always labelled an estimate, and clicking it shows the evidence. Logic: `backend/app/services/quality.py`.
+
+No machine translation can be proven 100% accurate, so the score is an **estimate built from checks that actually run**: completeness, numbers/dates preserved, correct script, formatting kept (+ the AI's own self-assessment at a low weight).
+
+It is capped at 97, always labelled an estimate, and clicking it shows the evidence.
+
+Logic: `backend/app/services/quality.py`.
 
 ### Professional verification (KYC)
-Every translator/advocate submits: legal name, mobile, city, **PAN or Aadhaar** (format and Aadhaar checksum validated), an ID proof, and the credential for their type (see the table above). Duplicate registration numbers/IDs are blocked, and the whole portal stays locked until verified.
-> ⚠️ **Be clear about what this proves.** Automated checks validate *format and consistency*; they cannot confirm a person is really a practising advocate. With `KYC_AUTO_APPROVE=true` (default, for the prototype) valid details are approved instantly. **For real use set `KYC_AUTO_APPROVE=false` and `ADMIN_KEY=<secret>`**, then open **http://localhost:8000/admin** (type it in the address bar — there is deliberately no Admin button on the public site), sign in with the key, and review each submission — view the uploaded documents, then **Approve** or **Reject** (a reason is required; the applicant sees it and is e-mailed). **Revoke** removes an approved professional's access and returns their in-progress jobs to the job board. Admin sessions last 2 hours; 5 wrong keys lock sign-in for 15 minutes; every decision is stored in the `admin_audit` collection. The API is also at `/docs` under *admin* (`POST /api/admin/login`, or the legacy `X-Admin-Key` header). Best practice: check the number with the State Bar Council or a KYC provider first, ideally after checking the number with the State Bar Council or a KYC provider.
+
+Every translator/advocate submits: legal name, mobile, city, **PAN or Aadhaar** (format and Aadhaar checksum validated), an ID proof, and the credential for their type (see the table above).
+
+Duplicate registration numbers/IDs are blocked, and the whole portal stays locked until verified.
+
+> ⚠️ **Be clear about what this proves.** Automated checks validate *format and consistency*; they cannot confirm a person is really a practising advocate.
+>
+> With `KYC_AUTO_APPROVE=true` (default, for the prototype), valid details are approved instantly.
+>
+> **For real use, set `KYC_AUTO_APPROVE=false` and `ADMIN_KEY=<secret>`.** Then open **http://localhost:8000/admin** (type it in the address bar — there is deliberately no Admin button on the public site), sign in with the key, and review each submission. View the uploaded documents, then **Approve** or **Reject** (a reason is required; the applicant sees it and is e-mailed).
+>
+> **Revoke** removes an approved professional's access and returns their in-progress jobs to the job board.
+>
+> Admin sessions last 2 hours; 5 wrong keys lock sign-in for 15 minutes; every decision is stored in the `admin_audit` collection.
+>
+> The API is also at `/docs` under *admin* (`POST /api/admin/login`, or the legacy `X-Admin-Key` header).
+>
+> Best practice: check the number with the State Bar Council or a KYC provider first.
 
 ### Chatbot with company knowledge
-The assistant answers **only from `backend/knowledge/company.md`** (retrieved by keyword scoring, no extra API calls). **Edit that file with your real company information** (it currently holds sensible defaults and a placeholder support email), then restart. Prices are filled in automatically from `pricing.py`. If a question isn't covered it says so instead of guessing, and if the AI key is missing or the quota is used up it still answers straight from the knowledge base.
+
+The assistant answers **only from `backend/knowledge/company.md`** (retrieved by keyword scoring, no extra API calls).
+
+**Edit that file with your real company information** (it currently holds sensible defaults and a placeholder support email), then restart.
+
+Prices are filled in automatically from `pricing.py`. If a question isn't covered, it says so instead of guessing. If the AI key is missing or the quota is used up, it still answers straight from the knowledge base.
 
 ### Edge cases
+
 See [`docs/EDGE_CASES.md`](docs/EDGE_CASES.md): every error state handled (and where), plus a reusable prompt template for building new features with an AI assistant so error states are designed in.
 
 ## Configuration (`.env`)
-See `.env.example`. Key options: `GEMINI_API_KEY` (+ `GEMINI_API_KEY_2` backup, `GEMINI_MODEL`), `PAYMENT_REQUIRED`, `KYC_AUTO_APPROVE`, `ADMIN_KEY`, `EMAIL_VERIFICATION`, `SMTP_*`, `MONGODB_URI`. Put them in `.env` here or in `backend/.env`; restart after editing. Check http://127.0.0.1:8000/api/health → `"gemini_configured": true`.
+
+See `.env.example`.
+
+Key options:
+
+- `GEMINI_API_KEY` (+ `GEMINI_API_KEY_2` backup, `GEMINI_MODEL`)
+- `PAYMENT_REQUIRED`
+- `KYC_AUTO_APPROVE`
+- `ADMIN_KEY`
+- `EMAIL_VERIFICATION`
+- `SMTP_*`
+- `MONGODB_URI`
+
+Put them in `.env` here or in `backend/.env`; restart after editing.
+
+Check http://127.0.0.1:8000/api/health → `"gemini_configured": true`.
 
 ## Notes & limits
+
 - **Free Gemini keys have tight limits** (about 5 requests/minute and a daily cap). The app sends few large requests and waits when Google asks, so documents can take a minute or two. If you hit the limit: add `GEMINI_API_KEY_2`, set `GEMINI_MODEL=gemini-2.5-flash-lite`, or enable billing.
 - **2 GB uploads** are accepted and streamed to disk, but translating enormous files takes a long time and many AI requests; behind a reverse proxy (nginx etc.) also raise its body-size limit (`client_max_body_size 2g;`).
-- Translation keeps the format: Word is edited in place (styles, tables, headers/footers, footnotes), PDF text blocks are redrawn on the original pages, TXT keeps its paragraphs. Not supported: scanned/image-only PDFs, image files, old `.doc`, password-protected PDFs.
+- Translation keeps the format: Word is edited in place (styles, tables, headers/footers, footnotes), PDF text blocks are redrawn on the original pages, TXT keeps its paragraphs.
+- Not supported: scanned/image-only PDFs, image files, old `.doc`, password-protected PDFs.
 - PDF output uses [PyMuPDF](https://pymupdf.readthedocs.io) (AGPL — fine for internal use; check the licence before selling).
 - Drafting still produces a template draft rather than calling an AI model.
 - AI translations are not legal advice.
 
 ## Tests
-`cd backend && pip install pytest mongomock && pytest tests` (62 tests) · `cd frontend && npm test` (10 UI tests).
 
+```powershell
+cd backend
+pip install pytest mongomock
+pytest tests
+
+cd ../frontend
+npm test
 ```
-backend/app/  routers/ (auth, customer, payments, advocate, kyc, admin, chat)  services/ (gemini, translate, chunking, quality, document/docx/pdf_translate, kyc, payments_gateway, knowledge, chatbot, files)
-backend/knowledge/company.md   ← chatbot's company information (edit me)
-frontend/src/ components/ (Landing, AuthPage, PortalShell, Checkout, CertPopup, AccuracyBadge, Chatbot, customer/*, advocate/*)
+
+Expected test counts: 62 backend tests and 10 UI tests.
+
+## Project structure
+
+```text
+backend/
+  app/
+    routers/ (auth, customer, payments, advocate, kyc, admin, chat)
+    services/ (gemini, translate, chunking, quality, document/docx/pdf_translate,
+               kyc, payments_gateway, knowledge, chatbot, files)
+  knowledge/
+    company.md  ← chatbot's company information (edit me)
+
+frontend/
+  src/
+    components/ (Landing, AuthPage, PortalShell, Checkout, CertPopup,
+                 AccuracyBadge, Chatbot, customer/, advocate/)
+
+docs/
+  EDGE_CASES.md
 ```
 
 ## Preview, dynamic pricing, urgency and logs
 
-- **Preview only.** The website never receives the full translated text: `GET /api/customer/requests/{id}/text` returns only the first third of the translation (a fixed excerpt, cut at a whole word). The complete translation is only the file download, after payment. The preview also blocks copy / drag / print in the browser, but the real limit is on the server.
-- **Dynamic AI price and token use.** Each document is analysed offline (word and sentence length, legal terms, numbers/clause references, script, tables) as *simple*, *standard* or *complex*. AI price per page = ₹49 × 0.8 / 1.0 / 1.4. Simple text also gets a much shorter prompt and no extra "thinking" tokens; complex text gets a thinking budget. The customer sees why the price is what it is. Certified / Court-Certified / Advocate prices stay fixed per page.
-- **Delivery speed.** Normal ×1, Urgent ×1.5, Express ×2 on every service, chosen in a dropdown. Promised delivery: Certified 3 days / 24 h / 12 h, Court-Certified 4 days / 36 h / 12 h, Advocate 5 days / 48 h / 24 h. Urgent and Express AI jobs use their own processing lane; professional jobs show a due time and the most urgent appear first on the job board. All prices are calculated on the server (`pricing.py`).
-- **Logs.** Admin → *Logs* shows API requests, errors, translations (tokens, complexity, time), payments and system health, with filters, search and auto-refresh. Passwords, tokens, card details and document text are never logged; addresses are masked; entries expire after `LOG_RETENTION_DAYS`.
+- **Preview only:** The website never receives the full translated text: `GET /api/customer/requests/{id}/text` returns only the first third of the translation (a fixed excerpt, cut at a whole word). The complete translation is only the file download, after payment. The preview also blocks copy / drag / print in the browser, but the real limit is on the server.
+
+- **Dynamic AI price and token use:** Each document is analysed offline (word and sentence length, legal terms, numbers/clause references, script, tables) as *simple*, *standard* or *complex*. AI price per page = ₹49 × 0.8 / 1.0 / 1.4. Simple text also gets a much shorter prompt and no extra "thinking" tokens; complex text gets a thinking budget. The customer sees why the price is what it is. Certified / Court-Certified / Advocate prices stay fixed per page.
+
+- **Delivery speed:** Normal ×1, Urgent ×1.5, Express ×2 on every service, chosen in a dropdown. Promised delivery: Certified 3 days / 24 h / 12 h, Court-Certified 4 days / 36 h / 12 h, Advocate 5 days / 48 h / 24 h. Urgent and Express AI jobs use their own processing lane; professional jobs show a due time and the most urgent appear first on the job board. All prices are calculated on the server (`pricing.py`).
+
+- **Logs:** Admin → *Logs* shows API requests, errors, translations (tokens, complexity, time), payments and system health, with filters, search and auto-refresh. Passwords, tokens, card details and document text are never logged; addresses are masked; entries expire after `LOG_RETENTION_DAYS`.
 
 ---
 
@@ -97,12 +184,27 @@ frontend/src/ components/ (Landing, AuthPage, PortalShell, Checkout, CertPopup, 
 | 7 | Country-specific ID verification | See below. |
 
 ### HTTPS / TLS
-* **Production:** `DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.https.yml up -d` — Caddy gets and renews a free certificate, the app port is closed, and the app runs with `TRUST_PROXY=true FORCE_HTTPS=true` (http → https redirect, HSTS).
-* **Direct TLS:** set `SSL_CERTFILE` / `SSL_KEYFILE` (`./scripts/make-dev-cert.sh` makes a self-signed one for testing) and run `./start.sh`.
-* Every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`; pages carry a Content-Security-Policy (`SECURITY_CSP=false` turns that off). `/api/health` is never redirected.
+
+- **Production:** `DOMAIN=example.com docker compose -f docker-compose.yml -f docker-compose.https.yml up -d` — Caddy gets and renews a free certificate, the app port is closed, and the app runs with `TRUST_PROXY=true FORCE_HTTPS=true` (HTTP → HTTPS redirect, HSTS).
+- **Direct TLS:** set `SSL_CERTFILE` / `SSL_KEYFILE` (`./scripts/make-dev-cert.sh` makes a self-signed one for testing) and run `./start.sh`.
+- Every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`; pages carry a Content-Security-Policy (`SECURITY_CSP=false` turns that off). `/api/health` is never redirected.
 
 ### Security activity log (Admin → Logs → Security)
-Failed / blocked / successful sign-ins, wrong-portal attempts, refused requests (401/403/429), admin sign-ins, KYC decisions and KYC document views. E-mail addresses and passwords are never stored — accounts and addresses appear only as short keyed tags. After `LOGIN_MAX_FAILURES` (5) wrong passwords for one account within `LOGIN_WINDOW_MINUTES` (15), sign-in is paused with a 429 (this also blocks the real owner for that time — the usual trade-off).
+
+Failed / blocked / successful sign-ins, wrong-portal attempts, refused requests (401/403/429), admin sign-ins, KYC decisions and KYC document views.
+
+E-mail addresses and passwords are never stored — accounts and addresses appear only as short keyed tags.
+
+After `LOGIN_MAX_FAILURES` (5) wrong passwords for one account within `LOGIN_WINDOW_MINUTES` (15), sign-in is paused with a 429 (this also blocks the real owner for that time — the usual trade-off).
 
 ### Country-specific ID verification
-Professionals pick their country; the form then asks for that country's ID documents, validates the number's format (and checksum where one exists: Aadhaar, Emirates ID, Singapore NRIC), accepts that country's phone format (stored as +country-code number) and bar bodies. Built in: India (PAN, Aadhaar, passport), US, UK, Canada, Australia, UAE, Singapore, Germany, and *Other country* (passport + international number). Add a country by adding one entry to `backend/app/services/countries.py`. Names with accents or non-Latin letters are accepted. India behaves exactly as before, and older records read as India. These are format checks only — the uploaded document and review are the real verification.
+
+Professionals pick their country; the form then asks for that country's ID documents, validates the number's format (and checksum where one exists: Aadhaar, Emirates ID, Singapore NRIC), accepts that country's phone format (stored as +country-code number) and bar bodies.
+
+Built in: India (PAN, Aadhaar, passport), US, UK, Canada, Australia, UAE, Singapore, Germany, and *Other country* (passport + international number).
+
+Add a country by adding one entry to `backend/app/services/countries.py`.
+
+Names with accents or non-Latin letters are accepted. India behaves exactly as before, and older records read as India.
+
+These are format checks only — the uploaded document and review are the real verification.
