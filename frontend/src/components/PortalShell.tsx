@@ -10,10 +10,11 @@ export function PortalShell({ theme, label, items, active, onSelect, user, onLog
   theme: "customer" | ProviderType; label: string; items: NavItem[]; active: string; onSelect: (id: string) => void; user: User;
   onLogout: () => void; onHome: () => void; title: string; subtitle?: string; children: ReactNode;
 }) {
+  const home = items[0].id;
   return (
     <div className={`shell theme-${theme}`}>
       <aside className="sidebar">
-        <button className="side-brand" onClick={onHome} aria-label="Back to home">
+        <button className="side-brand" onClick={onHome} aria-label="Back to the website" title="Back to the website">
           <img src="/logo-mark-white.png" alt="" />
           <span><b>Global Legal</b><small>{label} portal</small></span>
         </button>
@@ -32,7 +33,14 @@ export function PortalShell({ theme, label, items, active, onSelect, user, onLog
       </aside>
       <div className="main">
         <div className="topbar">
-          <div><h1>{title}</h1>{subtitle && <div className="small muted">{subtitle}</div>}</div>
+          <div>
+            {/* Home = this portal's own dashboard (the first menu item). The logo at the top of the menu goes to the public website. */}
+            <nav className="crumbs" aria-label="Breadcrumb">
+              {active === home
+                ? <span className="crumb-home current" aria-current="page"><Icon name="home" size={14} /> Home</span>
+                : <><button className="crumb-home" onClick={() => onSelect(home)}><Icon name="home" size={14} /> Home</button><span className="crumb-sep" aria-hidden="true">/</span><span className="crumb-now" aria-current="page">{title}</span></>}
+            </nav>
+            <h1>{title}</h1>{subtitle && <div className="small muted">{subtitle}</div>}</div>
           <div className="row" style={{ flexWrap: "nowrap" }}><span className="role-chip">{label}</span><ThemeToggle /></div>
         </div>
         <div className="page">{children}</div>

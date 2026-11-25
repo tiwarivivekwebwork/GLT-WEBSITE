@@ -101,3 +101,55 @@ def test_cache_is_off_without_redis_url(client, calls):
     n = len(calls)
     get_request(client, C, up(client, C, doc()).json()["request"]["id"])
     assert len(calls) == 2 * n
+
+
+# ---- against a REAL Redis server (skipped when none is reachable; CI/dev: `redis-server --port 6390` or set REDIS_TEST_URL) ----
+import os
+import socket
+
+
+def _real_redis_url():
+    url = os.environ.get("REDIS_TEST_URL", "redis://127.0.0.1:6390/0")
+    host, port = url.split("//")[1].split("/")[0].rsplit(":", 1)
+    try:
+        socket.create_connection((host, int(port)), timeout=0.5).close()
+        return url
+    except OSError:
+        return None
+
+
+@pytest.mark.skipif(_real_redis_url() is None, reason="no real Redis server reachable")
+def test_real_redis_roundtrip_encryption_and_ttl(monkeypatch):
+    import redis
+    url = _real_redis_url()
+    monkeypatch.setattr(settings, "redis_url", url)
+    monkeypatch.setattr(cache, "_client", None)
+    monkeypatch.setattr(cache, "_down_until", 0.0)
+    raw = redis.Redis.from_url(url)
+    raw.flushdb()
+    k = cache.make_key("m", "French", "English", "Confidential clause")
+    cache.set_many({k: {"t": "Clause confidentielle", "c": 0.9}})
+    assert cache.get_many([k])[k]["t"] == "Clause confidentielle" and cache.status()["state"] == "connected"
+    stored = raw.get(k)
+    assert b"confidentielle" not in stored and b"Confidential" not in stored             # only ciphertext is in Redis
+    assert all(b"Confidential" not in key for key in raw.keys("*"))                      # and the key is a hash, not the text
+    ttl = raw.ttl(k)
+    assert 0 < ttl <= settings.cache_ttl_days * 86400
+    raw.flushdb()
+
+
+@pytest.mark.skipif(_real_redis_url() is None, reason="no real Redis server reachable")
+def test_real_redis_serves_second_upload_end_to_end(client, monkeypatch, calls):
+    import redis
+    url = _real_redis_url()
+    monkeypatch.setattr(settings, "redis_url", url)
+    monkeypatch.setattr(cache, "_client", None)
+    monkeypatch.setattr(cache, "_down_until", 0.0)
+    redis.Redis.from_url(url).flushdb()
+    C, _ = register(client, "customer")
+    first = get_request(client, C, up(client, C, doc()).json()["request"]["id"])
+    n = len(calls)
+    second = get_request(client, C, up(client, C, doc()).json()["request"]["id"])
+    assert n >= 1 and len(calls) == n and second["tokens"] == 0 and first["tokens"] > 0        # second run: zero AI calls, zero tokens
+    assert redis.Redis.from_url(url).dbsize() > 0 and cache.status()["state"] == "connected"
+    redis.Redis.from_url(url).flushdb()

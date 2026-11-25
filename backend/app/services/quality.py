@@ -8,7 +8,7 @@ capped below 100.
 import re
 import unicodedata
 
-from .translate import AUTO_DETECT, TranslationRun
+from .translate import TranslationRun
 
 SCORE_CAP = 97
 DISCLAIMER = (

@@ -1,22 +1,14 @@
-import { DragEvent, useRef, useState } from "react";
-import { uploadWithProgress } from "../../api";
+import { DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { api, uploadWithProgress } from "../../api";
 import { Icon } from "../../icons";
-import { AUTO_DETECT, AUTO_DETECT_LABEL, LANGUAGE_GROUPS } from "../../languages";
-import { Pricing, Urgency } from "../../types";
+import { AUTO_DETECT, buildLanguageLists } from "../../languages";
+import { LanguageSuggestions, Pricing, Urgency } from "../../types";
+import { LanguagePicker } from "../LanguagePicker";
 import { UrgencySelect } from "../UrgencySelect";
 import { Spinner, fmtBytes, money, perPage, useToast } from "../../ui";
 
 const MAX_BYTES = 2 * 1024 ** 3; // 2 GB
 const ACCEPT = [".pdf", ".docx", ".txt"];
-
-function LanguageSelect({ value, onChange, auto }: { value: string; onChange: (v: string) => void; auto?: boolean }) {
-  return (
-    <select value={value} onChange={(e) => onChange(e.target.value)}>
-      {auto && <option value={AUTO_DETECT}>{AUTO_DETECT_LABEL}</option>}
-      {LANGUAGE_GROUPS.map((g) => <optgroup key={g.label} label={g.label}>{g.languages.map((l) => <option key={l} value={l}>{l}</option>)}</optgroup>)}
-    </select>
-  );
-}
 
 export default function Translate({ pricing, onUploaded }: { pricing: Pricing | null; onUploaded: () => void }) {
   const toast = useToast();
@@ -27,6 +19,12 @@ export default function Translate({ pricing, onUploaded }: { pricing: Pricing | 
   const [urgency, setUrgency] = useState<Urgency>("normal");
   const [drag, setDrag] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [sugg, setSugg] = useState<LanguageSuggestions | null>(null);   // what customers translate most + this person's recent languages
+
+  useEffect(() => { api<LanguageSuggestions>("/languages/suggestions").then(setSugg).catch(() => undefined); }, []);   // (without it the built-in popular list is used)
+  const targetLists = useMemo(() => buildLanguageLists({ usage: sugg?.popular_target, recent: sugg?.recent_target, basis: sugg?.basis }), [sugg]);
+  const sourceLists = useMemo(() => buildLanguageLists({ usage: sugg?.popular_source, recent: sugg?.recent_source, basis: sugg?.basis }), [sugg]);
+  const canSwap = source !== AUTO_DETECT;
 
   function choose(f?: File) {
     if (!f) return;
@@ -75,8 +73,9 @@ export default function Translate({ pricing, onUploaded }: { pricing: Pricing | 
         <input ref={input} type="file" accept={ACCEPT.join(",")} style={{ display: "none" }} onChange={(e) => choose(e.target.files?.[0])} />
         {busy && <div className="progress" style={{ margin: ".9rem 0 0" }}><div style={{ width: `${progress}%` }} /></div>}
         <div className="field-row" style={{ marginTop: "1.2rem" }}>
-          <div className="field"><label>Translate from</label><LanguageSelect value={source} onChange={setSource} auto /></div>
-          <div className="field"><label>Translate to</label><LanguageSelect value={target} onChange={setTarget} /></div>
+          <div className="field"><label>Translate from</label><LanguagePicker label="Translate from" value={source} onChange={setSource} lists={sourceLists} auto disabled={busy} /></div>
+          <div className="field"><label>Translate to</label><LanguagePicker label="Translate to" value={target} onChange={setTarget} lists={targetLists} disabled={busy} />
+            {canSwap && <button type="button" className="link-btn swap-btn" disabled={busy} onClick={() => { setSource(target); setTarget(source); }}><Icon name="refresh" size={14} /> Swap languages</button>}</div>
         </div>
         <UrgencySelect value={urgency} onChange={setUrgency} pricing={pricing} service="ai" disabled={busy} />
         <button className="btn btn-primary btn-lg btn-block" onClick={submit} disabled={busy || !file}>

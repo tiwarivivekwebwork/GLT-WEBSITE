@@ -5,7 +5,9 @@ import AdvocatePortal from "./components/advocate/AdvocatePortal";
 import AuthPage from "./components/AuthPage";
 import Chatbot from "./components/Chatbot";
 import CustomerPortal from "./components/customer/CustomerPortal";
+import ForgotPassword from "./components/ForgotPassword";
 import Landing from "./components/Landing";
+import ResetPassword from "./components/ResetPassword";
 import WelcomeFlow, { WELCOME_KEY } from "./components/WelcomeFlow";
 import { usePath } from "./nav";
 import { Kind, portalPath } from "./providers";
@@ -17,6 +19,9 @@ function parseAuth(path: string): { mode: "signin" | "signup"; kind: Kind } | nu
   const m = path.match(/^\/(signin|signup)\/(customer|certified|court_certified|advocate_translator)\/?$/);
   return m ? { mode: m[1] as "signin" | "signup", kind: m[2] as Kind } : null;
 }
+
+const KINDS: Kind[] = ["customer", "certified", "court_certified", "advocate_translator"];
+const queryOf = (name: string) => new URLSearchParams(window.location.search).get(name) ?? "";
 
 export default function App() {
   const [path, go] = usePath();
@@ -49,9 +54,14 @@ export default function App() {
   if (checking) return null;
 
   let page;
-  if (user && portal === portalPath(user)) {
+  if (clean === "/forgot-password") {          // open to everyone, signed in or not (a reset link must always work)
+    const k = queryOf("kind") as Kind;
+    page = <ForgotPassword kind={KINDS.includes(k) ? k : "customer"} go={go} />;
+  } else if (clean === "/reset-password") {
+    page = <ResetPassword token={queryOf("token")} go={go} />;
+  } else if (user && portal === portalPath(user)) {
     page = user.role === "customer"
-      ? <CustomerPortal user={user} onLogout={logout} onHome={() => go("/")} />
+      ? <CustomerPortal user={user} onLogout={logout} onHome={() => go("/")} onRefreshUser={refreshUser} />
       : <AdvocatePortal user={user} onLogout={logout} onHome={() => go("/")} onRefreshUser={refreshUser} />;
   } else if (!user && auth) {
     page = <AuthPage key={`${auth.mode}-${auth.kind}`} kind={auth.kind} mode={auth.mode} go={go} onAuth={(u) => { setUser(u); go(portalPath(u)); }} />;

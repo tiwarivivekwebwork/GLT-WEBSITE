@@ -1,5 +1,3 @@
-import json
-from conftest import register
 from app.services import knowledge
 from app.services.quality import assess
 from app.services.translate import TranslationRun

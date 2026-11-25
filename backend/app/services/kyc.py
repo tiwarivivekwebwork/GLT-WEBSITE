@@ -148,7 +148,8 @@ def validate(*, provider_type: str, account_name: str, full_name: str, credentia
     id_clean = re.sub(r"[\s\-]", "", id_number or "").upper()
     spec = countries.find_id(country, id_type)
     if spec is None:
-        names = " or ".join(i.label for i in countries.id_types(country))
+        labels = [i.label for i in countries.id_types(country)]
+        names = labels[0] if len(labels) == 1 else ", ".join(labels[:-1]) + " or " + labels[-1]
         check("ID type", False, f"Choose {names} as your ID proof.")
     elif country == "IN" and id_type == "pan":
         check("PAN", bool(PAN_RE.match(id_clean)), "PAN must be 10 characters like ABCPD1234E (individual PAN).", ok="PAN format is valid (individual PAN).")

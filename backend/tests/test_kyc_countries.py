@@ -1,5 +1,4 @@
 """Country-specific ID verification for international professionals."""
-import io
 from conftest import kyc_form, register
 from app.services import countries, kyc as kyc_rules
 
@@ -32,7 +31,7 @@ def test_catalogue_and_options_per_country(client):
     assert india["country"] == "IN" and india["id_types"][:2] == ["pan", "aadhaar"] and "Bar Council of Delhi" in india["body_options"]
     assert {c["code"] for c in india["countries"]} >= {"IN", "US", "GB", "AE", "SG", "XX"} and india["countries"][-1]["code"] == "XX"
     uk = client.get("/api/advocate/kyc/options?country=gb", headers=H).json()
-    assert uk["country"] == "GB" and uk["id_types"] == ["passport", "driving_licence"] and "Law Society of Scotland" in uk["body_options"]
+    assert uk["country"] == "GB" and uk["id_types"] == ["passport", "driving_licence", "other_id"] and "Law Society of Scotland" in uk["body_options"]
     assert "Bar Council of Delhi" not in uk["body_options"] and uk["body_options"][-1] == countries.OTHER_BAR
     assert client.get("/api/advocate/kyc/options?country=zz", headers=H).status_code == 422
 
@@ -72,7 +71,7 @@ def test_country_specific_errors(client):
     cases = [
         (dict(phone="12345", id_type="passport", id_number="123456780", city="London"), "GB", "mobile number for United Kingdom"),
         (dict(phone="07700 900123", id_type="passport", id_number="12345", city="London"), "GB", "Passport number isn't valid for United Kingdom"),
-        (dict(phone="07700 900123", id_type="pan", id_number="ABCPD1234E", city="London"), "GB", "Choose Passport or Driving licence"),
+        (dict(phone="07700 900123", id_type="pan", id_number="ABCPD1234E", city="London"), "GB", "Choose Passport, Driving licence or Other official ID"),
         (dict(phone="+971 50 123 4567", id_type="emirates_id", id_number="784199012345671", city="Dubai"), "AE", "Emirates ID isn't valid for United Arab Emirates"),
     ]
     for over, country, msg in cases:
@@ -120,3 +119,22 @@ def test_old_records_without_a_country_read_as_india(client):
     database.kyc.update_one({"user_id": database.oid(u["id"])}, {"$unset": {"country": ""}})
     out = public_kyc(database.kyc.find_one({"user_id": database.oid(u["id"])}))
     assert out["country"] == "IN" and out["country_name"] == "India" and out["id_label"] == "PAN card"
+
+
+def test_more_countries_and_other_official_id():
+    assert len([c for c in countries.catalogue()]) >= 24 and countries.catalogue()[-1]["code"] == "XX"
+    assert countries.find_id("ES", "dni_nie").check("12345678Z") and not countries.find_id("ES", "dni_nie").check("12345678A")
+    assert countries.find_id("ES", "dni_nie").check("X1234567L") and not countries.find_id("ES", "dni_nie").check("X1234567A")
+    assert countries.find_id("ZA", "national_id").check("8001015009087") and not countries.find_id("ZA", "national_id").check("8001015009088")
+    assert countries.find_id("PK", "cnic").check("1234512345671") and countries.find_id("MY", "nric").check("900101015555")
+    for code in countries.COUNTRIES:                                                       # every country accepts an "other official ID"
+        assert countries.find_id(code, "other_id") is not None, code
+    assert all(c["id_types"][-1]["id"] == "other_id" for c in countries.catalogue())
+    assert countries.normalize_phone("NG", "0802 123 4567") == "+2348021234567" and countries.normalize_phone("FR", "06 12 34 56 78") == "+33612345678"
+
+
+def test_foreign_professional_verified_with_other_official_id(client):
+    H, _ = register(client, "advocate", "Rahul Sharma", provider_type="certified")
+    form, files = intl("GB", phone="07700 900124", id_type="other_id", id_number="CARD-55501", city="Leeds")
+    r = post(client, H, form, files)
+    assert r.status_code == 200 and r.json()["kyc"]["id_label"] == "Other official ID" and r.json()["status"] == "verified"

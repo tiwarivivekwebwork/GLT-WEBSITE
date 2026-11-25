@@ -1,5 +1,4 @@
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -12,7 +11,7 @@ from .db import init_db
 from . import pricing
 from .logging_mw import ActivityMiddleware
 from .security_mw import SecurityMiddleware
-from .routers import admin, advocate, auth, chat, customer, kyc, logs, payments
+from .routers import account, admin, advocate, auth, chat, customer, kyc, languages, logs, password, payments
 
 
 @asynccontextmanager
@@ -44,7 +43,7 @@ async def validation_handler(_, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": " ".join(dict.fromkeys(messages)) or "Invalid request"})
 
 
-for module in (auth, customer, payments, advocate, kyc, admin, chat, logs):
+for module in (auth, password, account, languages, customer, payments, advocate, kyc, admin, chat, logs):
     app.include_router(module.router)
 
 

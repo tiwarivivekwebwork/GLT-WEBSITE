@@ -94,6 +94,12 @@ class Settings:
     login_max_failures: int = int(os.getenv("LOGIN_MAX_FAILURES", "5") or 5)
     login_max_per_ip: int = int(os.getenv("LOGIN_MAX_PER_IP", "20") or 20)
     login_window_minutes: int = int(os.getenv("LOGIN_WINDOW_MINUTES", "15") or 15)
+    # Password reset by e-mail. PUBLIC_URL = the address customers use (https://glt.example.com): reset links are built from it, never
+    # from the request's Host header (which an attacker controls). Without it, links are only built when e-mail is NOT configured (local testing).
+    public_url: str = os.getenv("PUBLIC_URL", "").strip().rstrip("/")
+    reset_token_minutes: int = int(os.getenv("RESET_TOKEN_MINUTES", "30") or 30)
+    reset_max_per_hour: int = int(os.getenv("RESET_MAX_PER_HOUR", "3") or 3)          # reset e-mails per account per hour
+    reset_max_per_ip_hour: int = int(os.getenv("RESET_MAX_PER_IP_HOUR", "10") or 10)  # reset requests per address per hour
     # Only trust X-Forwarded-For when the app really sits behind your own reverse proxy (otherwise anyone could fake it).
     trust_proxy: bool = _flag("TRUST_PROXY", False)
 

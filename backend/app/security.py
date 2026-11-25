@@ -1,7 +1,7 @@
 import hashlib
 import secrets
 import uuid
-from datetime import timedelta
+from datetime import timedelta, timezone
 
 import bcrypt
 import jwt
@@ -34,8 +34,19 @@ def verify_password(password: str, hashed: str) -> bool:
         return False
 
 
+MAX_PASSWORD_BYTES = 72  # bcrypt only reads the first 72 bytes (and refuses longer input), so longer passwords are rejected up front
+
+
+def ensure_password_ok(password: str) -> None:
+    if len(password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters.")
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=422, detail="Password is too long (72 bytes at most — about 72 characters for plain English text).")
+
+
 def make_token(user: dict) -> str:
-    payload = {"sub": str(user["_id"]), "role": user["role"], "exp": database.now() + timedelta(days=settings.jwt_days)}
+    now = database.now()
+    payload = {"sub": str(user["_id"]), "role": user["role"], "iat": now.timestamp(), "exp": now + timedelta(days=settings.jwt_days)}
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
 
 
@@ -49,7 +60,22 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer)) -
     user = database.users.find_one({"_id": database.oid(payload["sub"])})
     if not user:
         raise HTTPException(status_code=401, detail="Account no longer exists")
+    changed = user.get("password_changed_at")
+    if changed:  # a password change or reset signs out every session that started before it
+        changed_ts = (changed if changed.tzinfo else changed.replace(tzinfo=timezone.utc)).timestamp()
+        if float(payload.get("iat", 0)) < changed_ts:
+            raise HTTPException(status_code=401, detail="Your password was changed. Please sign in again.")
     return user
+
+
+def optional_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer)) -> dict | None:
+    """The signed-in user, or None for visitors (and for any token that doesn't check out)."""
+    if creds is None:
+        return None
+    try:
+        return current_user(creds)
+    except HTTPException:
+        return None
 
 
 def require_role(role: str):

@@ -8,18 +8,20 @@ import { PortalShell, NavItem } from "../PortalShell";
 import Certifications from "./Certifications";
 import History from "./History";
 import Payments from "./Payments";
+import Profile from "../Profile";
 import Translate from "./Translate";
 
-type Section = "overview" | "translate" | "history" | "certifications" | "payments";
+type Section = "overview" | "translate" | "history" | "certifications" | "payments" | "profile";
 const TITLES: Record<Section, [string, string]> = {
   overview: ["Overview", "Your translations and spending at a glance"],
   translate: ["New translation", "Upload a document to translate it in full"],
   history: ["My translations", "Every document you've translated, with accuracy estimates"],
   certifications: ["Certifications", "Track documents certified by verified professionals"],
   payments: ["Payments", "Your spending and invoices"],
+  profile: ["Profile", "Your account, password and profile completion"],
 };
 
-export default function CustomerPortal({ user, onLogout, onHome }: { user: User; onLogout: () => void; onHome: () => void }) {
+export default function CustomerPortal({ user, onLogout, onHome, onRefreshUser }: { user: User; onLogout: () => void; onHome: () => void; onRefreshUser?: () => void }) {
   const pricing = usePricing();
   const [section, setSection] = useState<Section>("overview");
   const [summary, setSummary] = useState<CustomerSummary | null>(null);
@@ -29,11 +31,12 @@ export default function CustomerPortal({ user, onLogout, onHome }: { user: User;
   useEffect(() => { api<CustomerSummary>("/customer/summary").then(setSummary).catch(() => undefined); }, [tick, section]);
 
   const items: NavItem[] = [
-    { id: "overview", label: "Overview", icon: "home" },
+    { id: "overview", label: "Home", icon: "home" },
     { id: "translate", label: "New translation", icon: "upload" },
     { id: "history", label: "My translations", icon: "history" },
     { id: "certifications", label: "Certifications", icon: "award", count: summary?.certifications_active || undefined },
     { id: "payments", label: "Payments", icon: "wallet" },
+    { id: "profile", label: "Profile", icon: "user" },
   ];
   const [title, subtitle] = TITLES[section];
 
@@ -59,6 +62,7 @@ export default function CustomerPortal({ user, onLogout, onHome }: { user: User;
       {section === "history" && <History refreshKey={tick} pricing={pricing} onChange={refresh} goCerts={() => setSection("certifications")} />}
       {section === "certifications" && <Certifications />}
       {section === "payments" && <Payments />}
+      {section === "profile" && <Profile user={user} onChanged={() => onRefreshUser?.()} goSection={(id) => setSection(id as Section)} />}
     </PortalShell>
   );
 }

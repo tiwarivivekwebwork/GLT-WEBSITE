@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, uploadWithProgress } from "../../api";
 import { Icon } from "../../icons";
 import type { KycOptions, KycRecord, KycStatus } from "../../types";
@@ -13,7 +13,8 @@ export default function Verification({ onChanged }: { onChanged: () => void }) {
   const toast = useToast();
   const [opts, setOpts] = useState<KycOptions | null>(null);
   const [state, setState] = useState<{ status: KycStatus; kyc: KycRecord | null } | null>(null);
-  const [country, setCountry] = useState("IN");   // ID proof, phone format and bar bodies depend on the country
+  const [country, setCountry] = useState("");   // ID proof, phone format and bar bodies depend on the country ("" = the one chosen at sign-up, else India)
+  const adopted = useRef(false);
   const [f, setF] = useState({ full_name: "", credential_body: "", credential_no: "", phone: "", city: "", id_type: "pan", id_number: "" });
   const [idDoc, setIdDoc] = useState<File | null>(null);
   const [credDoc, setCredDoc] = useState<File | null>(null);
@@ -25,7 +26,9 @@ export default function Verification({ onChanged }: { onChanged: () => void }) {
   }, [toast]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    api<KycOptions>(`/advocate/kyc/options?country=${country}`).then((o) => {
+    if (adopted.current) { adopted.current = false; return; }   // the country was just filled in from the first answer: nothing new to load
+    api<KycOptions>(`/advocate/kyc/options${country ? `?country=${country}` : ""}`).then((o) => {
+      if (!country && o.country) { adopted.current = true; setCountry(o.country); }
       setOpts(o);
       // a different country has different ID documents and bodies: keep the choice only if it still exists there
       setF((x) => ({ ...x, id_type: (o.id_type_info?.map((i) => i.id) ?? o.id_types).includes(x.id_type) ? x.id_type : (o.id_type_info?.[0]?.id ?? o.id_types[0] ?? ""),
@@ -82,7 +85,7 @@ export default function Verification({ onChanged }: { onChanged: () => void }) {
         <>
           {opts.countries && opts.countries.length > 1 && (
             <div className="field"><label htmlFor="kyc-country">Country of residence / ID issue</label>
-              <select id="kyc-country" value={country} onChange={(e) => setCountry(e.target.value)}>{opts.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
+              <select id="kyc-country" value={country || opts.country || "IN"} onChange={(e) => setCountry(e.target.value)}>{opts.countries.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}</select>
               <span className="hint">ID proof and phone format follow your country.</span></div>
           )}
           <div className="field-row">

@@ -1,9 +1,8 @@
 """Preview-only translation, complexity pricing + token usage, urgency pricing, and the admin activity logs."""
 import io, json
-import pytest
 from docx import Document
 from fastapi.testclient import TestClient
-from conftest import DOCX, GOOD_CARD, docx_bytes, fake_generate, get_request, pay_translation, register, upload, verified_advocate
+from conftest import DOCX, GOOD_CARD, docx_bytes, fake_generate, get_request, pay_translation, register, verified_advocate
 import app.services.translate as T
 from app import pricing, db as database
 from app.routers import customer as customer_router

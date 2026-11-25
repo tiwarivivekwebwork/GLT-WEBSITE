@@ -1,4 +1,3 @@
-import io
 from conftest import GOOD_CARD, docx_bytes, get_request, pay_translation, register, upload
 from app.config import settings
 

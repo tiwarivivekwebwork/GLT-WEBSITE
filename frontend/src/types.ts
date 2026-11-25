@@ -11,6 +11,7 @@ export interface User {
   tokens?: number;
   kyc_status?: KycStatus;
   provider_type?: ProviderType;
+  country?: string;
   created_at: string;
 }
 export interface AuthResponse { token: string; user: User }
@@ -214,3 +215,14 @@ export interface LogSummary {
   system: { uptime_seconds: number; memory_mb: number; load_avg: number[] | null; cpu_count: number | null; disk_free_gb: number; disk_total_gb: number; database: string; gemini_configured: boolean; translating_now: number; log_entries: number; retention_days: number; cache?: { backend: string; state: string; hits: number; misses: number; stored: number; errors: number; ttl_days: number } };
   security?: { events: number; failed_logins: number; blocked: number; denied: number };
 }
+
+// ---------- password reset, profile, languages ----------
+export type ResetStatus = "valid" | "expired" | "invalid" | "used";
+export interface ResetCheck { status: ResetStatus; message: string; minutes_left?: number }
+export interface CompletionStep { id: string; label: string; done: boolean; hint: string; go: string | null }
+export interface AccountProfile {
+  name: string; email: string; role: Role; provider_type: ProviderType | null; country: string; country_name: string; created_at: string; email_verified: boolean;
+  completion: { percent: number; steps: CompletionStep[] };
+  countries: { code: string; name: string }[];
+}
+export interface LanguageSuggestions { basis: "usage" | "default"; popular_target: string[]; popular_source: string[]; recent_target: string[]; recent_source: string[] }

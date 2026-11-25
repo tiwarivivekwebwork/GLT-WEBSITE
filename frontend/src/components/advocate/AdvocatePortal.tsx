@@ -6,10 +6,11 @@ import { useToast } from "../../ui";
 import { PortalShell, NavItem } from "../PortalShell";
 import Jobs from "./Jobs";
 import Overview from "./Overview";
+import Profile from "../Profile";
 import Verification from "./Verification";
 import { Cases, Drafts, Leads } from "./Workspace";
 
-type Section = "overview" | "jobs" | "cases" | "leads" | "drafts" | "verification";
+type Section = "overview" | "jobs" | "cases" | "leads" | "drafts" | "verification" | "profile";
 const HOME: Record<ProviderType, [string, string]> = {
   certified: ["Certified work", "Your earnings and the translations you've certified"],
   court_certified: ["Court work", "Your earnings and court-ready certifications"],
@@ -23,6 +24,7 @@ const TITLES: Record<Section, [string, string]> = {
   leads: ["Lead network", "Unlock cross-border client leads with tokens"],
   drafts: ["Drafting", "Generate drafts of legal instruments"],
   verification: ["Verification", "Confirm your professional credentials and identity"],
+  profile: ["Profile", "Your account, country, password and profile completion"],
 };
 const KYC_MSG = {
   not_submitted: "Complete your KYC verification to unlock your portal.",
@@ -40,7 +42,7 @@ export default function AdvocatePortal({ user, onLogout, onHome, onRefreshUser }
   const kind: ProviderType = user.provider_type ?? "advocate_translator";
   const isAdvocate = kind === "advocate_translator";
   const items: NavItem[] = [
-    { id: "overview", label: HOME[kind][0], icon: "chart" },
+    { id: "overview", label: "Home", icon: "home" },
     { id: "jobs", label: JOBS_LABEL[kind], icon: "briefcase", locked: !verified },
     // case records, leads and drafting are legal-practice tools: Advocate Translators only
     ...(isAdvocate ? ([
@@ -49,6 +51,7 @@ export default function AdvocatePortal({ user, onLogout, onHome, onRefreshUser }
       { id: "drafts", label: "Drafting", icon: "pen", locked: !verified },
     ] as NavItem[]) : []),
     { id: "verification", label: "Verification", icon: "userCheck" },
+    { id: "profile", label: "Profile", icon: "user" },
   ];
   function select(id: string) {
     const locked = items.find((i) => i.id === id)?.locked;
@@ -70,6 +73,7 @@ export default function AdvocatePortal({ user, onLogout, onHome, onRefreshUser }
       {section === "leads" && <Leads />}
       {section === "drafts" && <Drafts />}
       {section === "verification" && <Verification onChanged={onRefreshUser} />}
+      {section === "profile" && <Profile user={user} onChanged={onRefreshUser} goSection={(id) => select(id)} />}
     </PortalShell>
   );
 }

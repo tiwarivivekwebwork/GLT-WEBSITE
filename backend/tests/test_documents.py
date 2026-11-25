@@ -1,4 +1,4 @@
-import io, json, re
+import io, json
 import pymupdf
 from docx import Document
 from conftest import DOCX, docx_bytes, fake_generate, get_request, register, upload

@@ -1,4 +1,4 @@
-import json, os, sys, tempfile
+import os, sys, tempfile
 os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import pytest

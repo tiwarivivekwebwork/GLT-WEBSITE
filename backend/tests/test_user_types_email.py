@@ -1,5 +1,5 @@
 import pytest
-from conftest import GOOD_CARD, docx_bytes, get_request, kyc_form, pay_translation, register, upload, verified_advocate
+from conftest import GOOD_CARD, get_request, kyc_form, pay_translation, register, upload, verified_advocate
 from app import db
 
 LABELS = {"certified": "Certified Translator", "court_certified": "Court Certified Translator", "advocate_translator": "Advocate Translator"}

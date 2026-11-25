@@ -28,9 +28,10 @@ def public_kyc(rec: dict | None) -> dict | None:
 
 
 @router.get("/options")
-def options(country: str = countries.DEFAULT_COUNTRY, user: dict = any_advocate):
-    """The credential fields this user's account type must provide in the chosen country (labels, choices, hints)."""
-    code = countries.country_of(country)
+def options(country: str | None = None, user: dict = any_advocate):
+    """The credential fields this user's account type must provide in the chosen country (labels, choices, hints).
+    With no country given, the one chosen at sign-up / in the profile is used, else India."""
+    code = countries.country_of(country or user.get("country") or countries.DEFAULT_COUNTRY)
     if not code:
         raise HTTPException(422, "Choose a supported country.")
     kind = pricing.provider_of(user)

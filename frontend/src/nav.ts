@@ -9,9 +9,9 @@ export function usePath(): [string, (to: string, replace?: boolean) => void] {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const go = useCallback((to: string, replace = false) => {
-    if (to === window.location.pathname) return;
+    if (to === window.location.pathname + window.location.search) return;
     window.history[replace ? "replaceState" : "pushState"](null, "", to);
-    setPath(to);
+    setPath(window.location.pathname);   // "/reset-password?token=…" is the same page as "/reset-password"
     window.scrollTo(0, 0);
   }, []);
   return [path, go];

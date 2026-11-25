@@ -5,7 +5,6 @@ from conftest import GOOD_CARD, get_request, kyc_form, pay_translation, register
 from app import db
 from app.config import settings
 from app.routers import admin as admin_router
-from app.security import make_token
 
 KEY = "test-admin-key"
 

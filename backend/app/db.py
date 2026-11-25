@@ -44,6 +44,7 @@ certifications = db["certifications"]
 earnings = db["earnings"]
 kyc = db["kyc"]
 pending_signups = db["pending_signups"]  # sign-ups waiting for the e-mailed code
+password_resets = db["password_resets"]  # one-time reset links (only a keyed hash of the token is stored)
 admin_audit = db["admin_audit"]  # every admin decision (who/what/when)
 activity_logs = db["activity_logs"]  # backend activity for the admin Logs page (requests, translations, payments, errors)
 
@@ -85,6 +86,9 @@ def init_db() -> None:
     kyc.create_index([("user_id", ASCENDING)], unique=True)
     kyc.create_index([("status", ASCENDING), ("submitted_at", ASCENDING)])
     pending_signups.create_index([("purge_at", ASCENDING)], expireAfterSeconds=0)  # Mongo deletes abandoned sign-ups itself
+    password_resets.create_index([("purge_at", ASCENDING)], expireAfterSeconds=0)  # Mongo deletes old links itself
+    password_resets.create_index([("user_id", ASCENDING), ("created_at", -1)])
+    translation_requests.create_index([("created_at", -1)])  # language statistics
     admin_audit.create_index([("at", -1)])
     activity_logs.create_index([("at", ASCENDING)], expireAfterSeconds=settings.log_retention_days * 86400)  # Mongo deletes old entries itself
     activity_logs.create_index([("kind", ASCENDING), ("at", -1)])

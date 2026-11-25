@@ -10,8 +10,8 @@ from pymongo.errors import DuplicateKeyError
 from .. import db as database
 from .. import pricing
 from ..config import settings
-from ..security import client_ip, current_user, hash_password, make_token, verify_password
-from ..services import activity, mailer, signup
+from ..security import client_ip, current_user, ensure_password_ok, hash_password, make_token, verify_password
+from ..services import activity, countries, mailer, signup
 
 MAX_CODE_ATTEMPTS = 5   # wrong guesses before the code is burned
 MAX_CODE_SENDS = 5      # codes per sign-up (stops the form being used to spam an inbox)
@@ -28,6 +28,7 @@ class RegisterBody(BaseModel):
     password: str = Field(min_length=8, max_length=200)
     role: Role
     provider_type: ProviderType | None = None  # required for professionals: which of the three types they are
+    country: str | None = Field(default=None, max_length=3)  # professionals: where they are based (pre-fills verification); optional
 
 
 class LoginBody(BaseModel):
@@ -57,8 +58,10 @@ class ResendBody(BaseModel):
     email: str
 
 
-def _user_doc(name: str, email: str, password_hash: str, role: str, provider_type: str | None) -> dict:
+def _user_doc(name: str, email: str, password_hash: str, role: str, provider_type: str | None, country: str | None = None) -> dict:
     doc = {"name": name, "email": email, "password_hash": password_hash, "role": role, "created_at": database.now()}
+    if country:
+        doc["country"] = country
     if role == "advocate":
         doc["tokens"] = 5  # starter tokens for unlocking leads
         doc["kyc_status"] = "not_submitted"  # professionals must pass KYC before using their features
@@ -103,21 +106,27 @@ def _issue_code(pending: dict) -> str:
 def register(body: RegisterBody):
     if body.role == "advocate" and body.provider_type is None:
         raise HTTPException(status_code=422, detail="Choose your account type: Certified Translator, Court Certified Translator or Advocate Translator.")
+    ensure_password_ok(body.password)
     email = body.email.strip().lower()
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="Please enter your name.")
+    country = None
+    if body.role == "advocate" and body.country:
+        country = countries.country_of(body.country)
+        if not country:
+            raise HTTPException(status_code=422, detail="Choose a supported country.")
     if signup.is_disposable(email):
         raise HTTPException(status_code=422, detail="Temporary or disposable email addresses aren't accepted. Please use your own email address.")
     provider = body.provider_type if body.role == "advocate" else None
 
     if not settings.email_verification:  # verification switched off (EMAIL_VERIFICATION=false): account is created immediately
-        return _create_user(_user_doc(name, email, hash_password(body.password), body.role, provider))
+        return _create_user(_user_doc(name, email, hash_password(body.password), body.role, provider, country))
 
     if database.users.find_one({"email": email}, {"_id": 1}):
         raise HTTPException(status_code=409, detail="An account with that email already exists. Try signing in instead.")
     now = database.now()
-    fields = {"name": name, "password_hash": hash_password(body.password), "role": body.role, "provider_type": provider}
+    fields = {"name": name, "password_hash": hash_password(body.password), "role": body.role, "provider_type": provider, "country": country}
     existing = database.pending_signups.find_one({"_id": email})
     if existing:
         wait = settings.verification_resend_after - int((now - signup.aware(existing["last_sent_at"])).total_seconds())
@@ -157,7 +166,7 @@ def register_verify(body: VerifyBody):
     claimed = database.pending_signups.find_one_and_delete({"_id": email, "code_hash": pending["code_hash"]})
     if not claimed:
         raise HTTPException(status_code=400, detail=gone)
-    doc = _user_doc(claimed["name"], email, claimed["password_hash"], claimed["role"], claimed.get("provider_type"))
+    doc = _user_doc(claimed["name"], email, claimed["password_hash"], claimed["role"], claimed.get("provider_type"), claimed.get("country"))
     doc["email_verified"] = True
     return _create_user(doc)
 
@@ -177,8 +186,10 @@ def register_resend(body: ResendBody):
     return _start_payload(email, delivery, settings.verification_resend_after)
 
 
-def _recent_failures(**match) -> int:
+def _recent_failures(floor=None, **match) -> int:
     since = database.now() - timedelta(minutes=settings.login_window_minutes)
+    if floor is not None:  # a password reset lifts the lockout: only failures after it count
+        since = max(since, signup.aware(floor))
     return database.activity_logs.count_documents({"kind": "security", "meta.event": "login_failed", "at": {"$gte": since}, **{f"meta.{k}": v for k, v in match.items()}})
 
 
@@ -188,10 +199,10 @@ def login(body: LoginBody, request: Request):
     ip = client_ip(request)
     acct, ipt = activity.account_tag(email), activity.ip_tag(ip)
     # Brute-force protection: too many wrong passwords for this account (or from this address) in a short time → blocked for a while.
-    if _recent_failures(account=acct) >= settings.login_max_failures or _recent_failures(ip_tag=ipt) >= settings.login_max_per_ip:
+    user = database.users.find_one({"email": email})
+    if _recent_failures(floor=(user or {}).get("lockout_cleared_at"), account=acct) >= settings.login_max_failures or _recent_failures(ip_tag=ipt) >= settings.login_max_per_ip:
         activity.security("login_blocked", "Sign-in blocked: too many failed attempts", ip=ip, role=body.role, account=acct, ip_tag=ipt)
         raise HTTPException(status_code=429, detail=f"Too many failed sign-in attempts. Please wait {settings.login_window_minutes} minutes and try again.")
-    user = database.users.find_one({"email": email})
     if not user or not verify_password(body.password, user["password_hash"]):
         activity.security("login_failed", "Failed sign-in: credentials not accepted", ip=ip, role=body.role, account=acct, ip_tag=ipt)
         raise HTTPException(status_code=401, detail="Invalid email or password")

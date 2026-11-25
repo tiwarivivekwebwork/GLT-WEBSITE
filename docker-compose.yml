@@ -12,6 +12,11 @@ services:
     restart: unless-stopped
     # cache only: old entries are evicted when memory is full, and nothing is written to disk
     command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
 
   app:
     build: .
@@ -21,8 +26,10 @@ services:
       MONGODB_URI: mongodb://mongo:27017
       REDIS_URL: redis://redis:6379/0
     depends_on:
-      - mongo
-      - redis
+      mongo:
+        condition: service_started
+      redis:
+        condition: service_healthy   # (the app also works if Redis is down: it just translates without the cache)
     ports:
       - "8000:8000"
     volumes:

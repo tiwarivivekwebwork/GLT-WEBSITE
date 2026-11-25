@@ -102,7 +102,7 @@ def set_many(items: dict[str, dict]) -> None:
         ttl = max(1, settings.cache_ttl_days) * 86400
         pipe = c.pipeline()
         for k, v in items.items():
-            pipe.setex(k, ttl, f.encrypt(json.dumps(v, ensure_ascii=False).encode()))
+            pipe.set(k, f.encrypt(json.dumps(v, ensure_ascii=False).encode()), ex=ttl)
         pipe.execute()
         _stats["stored"] += len(items)
     except Exception as err:  # noqa: BLE001

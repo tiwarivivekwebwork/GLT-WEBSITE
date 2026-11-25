@@ -3,7 +3,6 @@ The chatbot answers only from the best-matching sections, so replies stay accura
 import math
 import re
 from collections import Counter
-from pathlib import Path
 
 from .. import pricing
 from ..config import BASE_DIR
