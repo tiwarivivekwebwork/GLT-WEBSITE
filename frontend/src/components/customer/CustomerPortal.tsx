@@ -41,7 +41,7 @@ export default function CustomerPortal({ user, onLogout, onHome, onRefreshUser }
   const [title, subtitle] = TITLES[section];
 
   return (
-    <PortalShell theme="customer" label="Customer" items={items} active={section} onSelect={(id) => setSection(id as Section)} user={user} onLogout={onLogout} onHome={onHome} title={title} subtitle={subtitle}>
+    <PortalShell theme="customer" label="Customer" items={items} active={section} onSelect={(id) => setSection(id as Section)} user={user} onLogout={onLogout} onHome={onHome} title={title} subtitle={subtitle} notifications>
       {section === "overview" && (
         <>
           <div className="grid-4" style={{ marginBottom: "1.4rem" }}>

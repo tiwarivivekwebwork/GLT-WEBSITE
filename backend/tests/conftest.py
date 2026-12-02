@@ -102,3 +102,24 @@ def verified_advocate(client, name="Rahul Sharma", provider_type="advocate_trans
     r = client.post("/api/advocate/kyc", headers=H, data=form, files=files)
     assert r.status_code == 200 and r.json()["status"] == "verified", r.text
     return H, user
+
+
+@pytest.fixture(autouse=True)
+def _clean_admin_accounts():
+    """Admin accounts / audit trail live in the shared in-memory DB — start every test without any."""
+    import app.db as d
+    d.admins.delete_many({}); d.admin_audit.delete_many({})
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _legacy_job_board(request, monkeypatch):
+    """Tests written for the self-service job board run with automatic allocation OFF (the original behaviour, still supported via
+    ALLOC_AUTO=false). tests/test_allocation.py opts in to the allocation engine with @pytest.mark.alloc."""
+    from app.config import settings
+    monkeypatch.setattr(settings, "alloc_auto", request.node.get_closest_marker("alloc") is not None)
+    yield
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "alloc: run with the automatic translator allocation engine switched on")

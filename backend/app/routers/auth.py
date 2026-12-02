@@ -74,6 +74,7 @@ def _create_user(doc: dict) -> dict:
         doc["_id"] = database.users.insert_one(doc).inserted_id
     except DuplicateKeyError:
         raise HTTPException(status_code=409, detail="An account with that email already exists. Try signing in instead.")
+    activity.log("auth", f"New {doc['role']} account registered", "info", user=doc["_id"], role=doc["role"], event="registered")
     return {"token": make_token(doc), "user": public_user(doc)}
 
 
@@ -210,6 +211,10 @@ def login(body: LoginBody, request: Request):
         mine = role_label(user)
         activity.security("login_wrong_portal", f"Sign-in through the wrong portal (account is {mine})", ip=ip, user=user["_id"], role=user["role"], account=acct)
         raise HTTPException(status_code=403, detail=f"This account is registered as {mine} — please use the {mine} sign-in.")
+    if user.get("suspended"):
+        activity.security("login_suspended", "Sign-in refused: account suspended", ip=ip, user=user["_id"], role=user["role"], account=acct)
+        raise HTTPException(status_code=403, detail="Your account has been suspended. Please contact support.")
+    database.users.update_one({"_id": user["_id"]}, {"$set": {"last_login_at": database.now()}})
     activity.security("login_success", "Signed in", "info", ip=ip, user=user["_id"], role=user["role"], account=acct)
     return {"token": make_token(user), "user": public_user(user)}
 

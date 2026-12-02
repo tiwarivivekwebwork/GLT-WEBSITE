@@ -39,7 +39,9 @@ export default function Certifications() {
                 </button>
               )}
             </div>
-            {c.status === "open" && <p className="small muted" style={{ margin: ".8rem 0 0" }}>Your request is on the job board for verified professionals. You'll see it here as soon as one accepts it.</p>}
+            {c.ref && <p className="tiny muted mono" style={{ margin: ".6rem 0 0" }}>Request ID {c.ref}</p>}
+            {c.status === "open" && <p className="small muted" style={{ margin: ".8rem 0 0" }}>Your request is in the queue for verified professionals. It is offered to the next available translator in the order it arrived, and you'll be notified when one accepts it.</p>}
+            {c.status === "assigned" && <p className="small muted" style={{ margin: ".8rem 0 0" }}>A verified professional has been offered your request and has been asked to accept it. If they don't respond in time, it moves on to the next translator automatically.</p>}
             {c.status === "completed" && c.completion && (
               <div className="alert alert-success small" style={{ marginTop: ".9rem" }}>
                 <strong>Certified by {c.completion.certifier_name}</strong>{c.completion.credential_no ? ` · ${c.completion.credential_body ?? ""} ${c.completion.credential_no}` : ""}

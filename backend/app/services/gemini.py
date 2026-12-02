@@ -95,6 +95,9 @@ def _call(key: str, model: str, system: str, contents: list[dict], generation_co
         usage.record(meta.get("promptTokenCount", 0), (meta.get("candidatesTokenCount", 0) or 0) + (meta.get("thoughtsTokenCount", 0) or 0))
     candidate = (data.get("candidates") or [{}])[0]
     text = "".join(p.get("text", "") for p in candidate.get("content", {}).get("parts", [])).strip()
+    if not meta and text:  # the API gave no counts: record an ESTIMATE, clearly flagged, instead of silently counting zero
+        sent = system + "".join(part.get("text", "") for c in contents for part in c.get("parts", []) if isinstance(part, dict))
+        usage.record(usage.estimate_tokens(sent), usage.estimate_tokens(text), estimated=True)
     if not text:
         reason = f" (finishReason: {candidate['finishReason']})" if candidate.get("finishReason") else ""
         raise GeminiError(f"Gemini returned an empty reply{reason}. Please try again.")

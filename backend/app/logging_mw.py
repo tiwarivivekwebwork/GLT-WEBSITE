@@ -68,7 +68,7 @@ class ActivityMiddleware:
                 meta.update(activity.describe_exception(failure))
             if meta.get("slow") and level == "info":
                 level = "warn"
-            is_auth = template.startswith(("/api/auth", "/api/admin/login"))
+            is_auth = template.startswith(("/api/auth", "/api/admin/login", "/api/admin/auth"))
             kind = "error" if failure is not None else "auth" if is_auth else "security" if status in (401, 403, 429) else "request"  # refused access = a security event
             if kind == "security":
                 meta["event"] = "access_denied" if status != 429 else "rate_limited"

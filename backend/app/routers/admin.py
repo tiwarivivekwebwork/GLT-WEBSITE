@@ -9,8 +9,9 @@ from pydantic import BaseModel, Field
 from .. import db as database
 from .. import pricing
 from ..config import settings
-from ..security import admin_key_matches, client_ip, make_admin_token, require_admin
+from ..security import AdminPrincipal, admin_key_matches, client_ip, make_admin_token, require_admin
 from ..services import activity, mailer
+from ..services import admin_accounts as accounts
 from .kyc import DOC_TYPES, public_kyc
 
 router = APIRouter(prefix="/api/admin", tags=["admin (KYC review)"])
@@ -68,8 +69,10 @@ class LoginBody(BaseModel):
 @router.post("/login")
 def admin_login(body: LoginBody, request: Request):
     """Exchange the administrator key for a 2-hour session token."""
-    if not settings.admin_key:
+    if not settings.admin_key and not accounts.any_accounts():
         raise HTTPException(503, "Admin review is disabled. Set ADMIN_KEY in .env and restart to enable it.")
+    if not accounts.key_login_allowed():
+        raise HTTPException(403, "Signing in with the admin key is switched off. Please sign in with your admin account.")
     ip = client_ip(request)
     wait = throttle.wait(ip)
     if wait:
@@ -80,7 +83,8 @@ def admin_login(body: LoginBody, request: Request):
         activity.security("admin_login_failed", "Failed admin sign-in: wrong key", ip=ip, role="admin")
         raise HTTPException(401, "Invalid admin key")
     throttle.succeeded(ip)
-    activity.security("admin_login_ok", "Admin signed in", "info", ip=ip, role="admin")
+    activity.security("admin_login_ok", "Admin signed in (admin key)", "info", ip=ip, role="admin")
+    accounts.audit(AdminPrincipal(None, "Admin key", None, accounts.SUPER, "key"), "login", ip=ip)
     return {"token": make_admin_token(), "expires_in": settings.admin_session_seconds}
 
 
@@ -128,7 +132,7 @@ def _tell_applicant(user: dict | None, name: str, decision: str, note: str) -> N
 
 
 @router.post("/kyc/{user_id}/decision", dependencies=[Depends(require_admin)])
-def decide(user_id: str, body: Decision, request: Request):
+def decide(user_id: str, body: Decision, request: Request, admin: AdminPrincipal = Depends(require_admin)):
     uid = database.oid(user_id)
     note = body.note.strip()
     if body.decision == "rejected" and len(note) < MIN_REASON:
@@ -137,7 +141,7 @@ def decide(user_id: str, body: Decision, request: Request):
     # Atomic: only moves a record that isn't already in the requested state, so a double click or two admins can't clash.
     before = database.kyc.find_one_and_update(
         {"user_id": uid, "status": {"$in": list(STATUSES), "$ne": body.decision}},
-        {"$set": {"status": body.decision, "reviewer_note": note[:500], "decided_at": now, "method": "manual review", "reviewed_by": "admin"}},
+        {"$set": {"status": body.decision, "reviewer_note": note[:500], "decided_at": now, "method": "manual review", "reviewed_by": admin.name}},
     )
     if not before:
         if database.kyc.find_one({"user_id": uid}, {"_id": 1}):
@@ -156,6 +160,8 @@ def decide(user_id: str, body: Decision, request: Request):
         "at": now, "action": body.decision, "user_id": uid, "from": before.get("status"), "to": body.decision, "note": note[:500],
         "released_jobs": released, "ip": request.client.host if request.client else None,
     })
+    accounts.audit(admin, f"kyc_{body.decision}", target_type="user", target_id=str(uid), target_label=before.get("full_name") or "", ip=client_ip(request),
+                   note=note[:200] or None, previous=before.get("status"), released_jobs=released or None)
     activity.security("kyc_decision", f"Admin {body.decision} a verification application", "info", ip=client_ip(request), role="admin",
                       target_user=str(uid), decision=body.decision, previous=before.get("status"), released_jobs=released)
     _tell_applicant(database.users.find_one({"_id": uid}, {"email": 1}), before.get("full_name") or "there", body.decision, note)
@@ -163,13 +169,14 @@ def decide(user_id: str, body: Decision, request: Request):
 
 
 @router.get("/kyc/{user_id}/document/{which}", dependencies=[Depends(require_admin)])
-def view_document(user_id: str, which: Literal["id", "credential"], request: Request):
+def view_document(user_id: str, which: Literal["id", "credential"], request: Request, admin: AdminPrincipal = Depends(require_admin)):
     uid = database.oid(user_id)  # validates the id: it is used to build a folder path, so it must never be free text
     rec = database.kyc.find_one({"user_id": uid})
     name = (rec.get("id_doc") if which == "id" else rec.get("credential_doc") or rec.get("bar_doc")) if rec else None
     path = settings.upload_dir / "_kyc" / str(uid) / (name or "")
     if not name or not path.is_file():
         raise HTTPException(404, "Document not found")
+    accounts.audit(admin, "kyc_document_viewed", target_type="user", target_id=str(uid), target_label=rec.get("full_name") or "", ip=client_ip(request), document=which)
     activity.security("kyc_document_viewed", f"Admin opened a verification document ({which})", "info", ip=client_ip(request), role="admin", target_user=str(uid), document=which)
     # Sensitive: never cached, never sniffed, shown in the browser rather than saved
     return FileResponse(

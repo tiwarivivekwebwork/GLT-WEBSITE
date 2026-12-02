@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from .. import db as database
 from .. import pricing
 from ..security import require_role
-from ..services import activity
+from ..services import activity, allocation
 from ..services import payments_gateway as gateway
 
 router = APIRouter(prefix="/api/customer/payments", tags=["payments (dummy)"])
@@ -69,7 +69,7 @@ def checkout(body: CheckoutBody, user: dict = customer_only):
     }
     payment["_id"] = database.payments.insert_one(payment).inserted_id
     activity.log("payment", f"{'Paid' if outcome.ok else 'Declined'}: {pricing.label(service)} · {pricing.SYMBOL}{amount}", "info" if outcome.ok else "warn",
-                 user=user["_id"], role="customer", amount=amount, service=service, purchase=body.kind, pages=pages, urgency=urgency,
+                 user=user["_id"], role="customer", event="payment_succeeded" if outcome.ok else "payment_failed", request_id=str(req["_id"]), amount=amount, service=service, purchase=body.kind, pages=pages, urgency=urgency,
                  pay_method=body.method, outcome="succeeded" if outcome.ok else "failed", reason=None if outcome.ok else outcome.message)
     if not outcome.ok:
         raise HTTPException(402, outcome.message)
@@ -85,9 +85,13 @@ def checkout(body: CheckoutBody, user: dict = customer_only):
             "due_at": database.now() + timedelta(hours=pricing.delivery_hours(service, urgency) or 0),
             "accuracy": (req.get("quality") or {}).get("score"), "source_language": req.get("source_language"),
             "target_language": req["target_language"],
+            "ref": f"CJ-{database.now():%Y%m%d}-{secrets.randbelow(900000) + 100000}",   # the unique request ID shown to the customer and admins
+            "history": [{"at": database.now(), "event": "created", "by": "customer", "note": f"Queued in the {pricing.label(service)} queue"}],
         }
         cert["_id"] = database.certifications.insert_one(cert).inserted_id
         certification = str(cert["_id"])
+        activity.log("system", f"Certification order queued: {pricing.label(service)}", "info", user=user["_id"], role="customer", event="job_queued", job_id=certification, request_id=str(req["_id"]), ref=cert["ref"])
+        allocation.dispatch(service)   # FIFO: offer the queue to the fairest available translator(s)
     return {"payment": _public(payment), "certification_id": certification, "message": "Payment successful (demo — no money was charged)."}
 
 

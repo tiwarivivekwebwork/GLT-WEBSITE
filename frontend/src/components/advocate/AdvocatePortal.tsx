@@ -60,7 +60,7 @@ export default function AdvocatePortal({ user, onLogout, onHome, onRefreshUser }
   const [title, subtitle] = section === "overview" ? HOME[kind] : section === "jobs" ? [JOBS_LABEL[kind], TITLES.jobs[1]] : TITLES[section];
 
   return (
-    <PortalShell theme={kind} label={providerLabel(user.provider_type)} items={items} active={section} onSelect={select} user={user} onLogout={onLogout} onHome={onHome} title={title} subtitle={subtitle}>
+    <PortalShell theme={kind} label={providerLabel(user.provider_type)} items={items} active={section} onSelect={select} user={user} onLogout={onLogout} onHome={onHome} title={title} subtitle={subtitle} notifications>
       {!verified && section !== "verification" && (
         <div className="alert alert-warn row" style={{ marginBottom: "1.2rem", justifyContent: "space-between" }}>
           <span><Icon name="lock" size={16} /> {KYC_MSG[status]}</span>

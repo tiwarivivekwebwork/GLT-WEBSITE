@@ -132,11 +132,10 @@ async function openLogs(extra: Record<string, Handler> = {}) {
     ...extra,
   });
   render(<ToastProvider><App /></ToastProvider>);
-  fireEvent.change(screen.getByLabelText("Admin key"), { target: { value: "k" } });
+  fireEvent.change(await screen.findByLabelText("Admin key"), { target: { value: "k" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  await screen.findByText("Verification applications");
-  fireEvent.click(screen.getByRole("tab", { name: /Logs/ }));
-  await screen.findByText("Activity logs");
+  fireEvent.click(await screen.findByRole("button", { name: "Logs" }));
+  await screen.findByRole("heading", { level: 1, name: "Logs" });
 }
 
 describe("admin logs", () => {

@@ -16,7 +16,7 @@ import traceback
 from .. import db as database
 from ..config import settings
 
-KINDS = ("request", "translation", "payment", "auth", "security", "error", "system")
+KINDS = ("request", "translation", "payment", "auth", "security", "error", "system", "admin")
 LEVELS = ("info", "warn", "error")
 _file_logger = logging.getLogger("glt.activity")
 _file_ready = False
@@ -66,7 +66,8 @@ def _clean(value):
 def log(kind: str, message: str, level: str = "info", *, user=None, role: str | None = None, ip: str | None = None,
         method: str | None = None, path: str | None = None, status: int | None = None, ms: float | None = None, **meta) -> None:
     try:
-        doc = {"at": database.now(), "kind": kind if kind in KINDS else "system", "level": level if level in LEVELS else "info",
+        event, request_id = meta.get("event"), meta.get("request_id") or meta.get("job_id")   # activity type + the transaction id, kept as real fields so they can be filtered
+        doc = {"at": database.now(), "kind": kind if kind in KINDS else "system", "level": level if level in LEVELS else "info", "event": event, "request_id": str(request_id) if request_id else None,
                "message": str(message)[:500], "user": str(user) if user else None, "role": role, "ip": mask_ip(ip),
                "method": method, "path": path, "status": status, "ms": round(ms, 1) if ms is not None else None,
                "meta": _clean(meta) if meta else None}

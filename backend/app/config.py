@@ -94,6 +94,15 @@ class Settings:
     login_max_failures: int = int(os.getenv("LOGIN_MAX_FAILURES", "5") or 5)
     login_max_per_ip: int = int(os.getenv("LOGIN_MAX_PER_IP", "20") or 20)
     login_window_minutes: int = int(os.getenv("LOGIN_WINDOW_MINUTES", "15") or 15)
+    # Admin sign-in. Named admin accounts (password + authenticator code) are the normal way in. ADMIN_KEY is the bootstrap / break-glass secret:
+    # it creates the first super admin and, once one exists, key sign-in is OFF unless ADMIN_KEY_LOGIN=true (use that only to recover access).
+    # Translator allocation (FIFO queue per category, fair workload spread)
+    alloc_auto: bool = _flag("ALLOC_AUTO", True)                                              # false = old behaviour: a self-service job board only
+    alloc_max_active: int = max(1, int(os.getenv("ALLOC_MAX_ACTIVE", "3") or 3))              # offered + in-progress jobs one translator may hold
+    alloc_response_minutes: int = max(1, int(os.getenv("ALLOC_RESPONSE_MINUTES", "30") or 30))  # time to accept an offer before it goes to the next translator
+    alloc_sweep_seconds: int = max(0, int(os.getenv("ALLOC_SWEEP_SECONDS", "60") or 0))       # how often the server checks for expired offers (0 = only when pages are used)
+    admin_key_login: bool = _flag("ADMIN_KEY_LOGIN", False)
+    admin_require_2fa: bool = _flag("ADMIN_REQUIRE_2FA", True)
     # Password reset by e-mail. PUBLIC_URL = the address customers use (https://glt.example.com): reset links are built from it, never
     # from the request's Host header (which an attacker controls). Without it, links are only built when e-mail is NOT configured (local testing).
     public_url: str = os.getenv("PUBLIC_URL", "").strip().rstrip("/")

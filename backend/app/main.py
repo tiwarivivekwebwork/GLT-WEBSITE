@@ -7,18 +7,38 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, settings
+import logging
+import threading
+
 from .db import init_db
+from .services import allocation
 from . import pricing
 from .logging_mw import ActivityMiddleware
 from .security_mw import SecurityMiddleware
-from .routers import account, admin, advocate, auth, chat, customer, kyc, languages, logs, password, payments
+from .routers import account, admin, admin_accounts, admin_dispatch, admin_ops, advocate, auth, chat, customer, kyc, languages, logs, notifications, password, payments
+
+
+def _start_sweeper() -> threading.Event:
+    """Every ALLOC_SWEEP_SECONDS: expire offers nobody answered and re-offer the queue (so jobs keep moving even when nobody opens a page)."""
+    stop = threading.Event()
+    if settings.alloc_auto and settings.alloc_sweep_seconds:
+        def loop():
+            while not stop.wait(settings.alloc_sweep_seconds):
+                try:
+                    allocation.sweep()
+                except Exception:  # noqa: BLE001
+                    logging.getLogger("glt.alloc").exception("allocation sweep failed")
+        threading.Thread(target=loop, name="glt-allocation-sweeper", daemon=True).start()
+    return stop
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    stop = _start_sweeper()
     print(f"[GLT] Gemini API key loaded: {'YES' if settings.gemini_keys else 'NO - add GEMINI_API_KEY to .env and restart'}")
     yield
+    stop.set()
 
 
 app = FastAPI(title="Global Legal Translations API", lifespan=lifespan)
@@ -43,7 +63,7 @@ async def validation_handler(_, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": " ".join(dict.fromkeys(messages)) or "Invalid request"})
 
 
-for module in (auth, password, account, languages, customer, payments, advocate, kyc, admin, chat, logs):
+for module in (auth, password, account, languages, customer, payments, advocate, kyc, admin, admin_accounts, admin_ops, admin_dispatch, notifications, chat, logs):
     app.include_router(module.router)
 
 

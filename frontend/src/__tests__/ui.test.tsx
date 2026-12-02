@@ -38,20 +38,23 @@ beforeEach(() => { window.scrollTo = vi.fn(); localStorage.clear(); setToken(nul
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("landing & sign-in", () => {
-  it("has one Sign in dropdown that opens with the customer and the three professional types", async () => {
+  it("Sign in offers just Customer and Translator; Translator opens the three translator types", () => {
     const go = vi.fn();
     render(<Landing user={null} go={go} />);
     expect(screen.queryByRole("listbox")).toBeNull();                       // closed until the button is clicked
     fireEvent.click(within(screen.getByRole("banner")).getByText("Sign in"));
-    const options = within(screen.getByRole("listbox")).getAllByRole("option");
-    expect(options.map((o) => within(o).getByText(/Customer|Translator/).textContent)).toEqual(["Customer", "Certified Translator", "Court Certified Translator", "Advocate Translator"]);
-    expect(screen.queryByText("Advocate")).toBeNull();
-    fireEvent.click(options[0]);
-    expect(go).toHaveBeenCalledWith("/signin/customer");
+    let options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((o) => within(o).getByText(/^(Customer|Translator)$/).textContent)).toEqual(["Customer", "Translator"]);
+    fireEvent.click(options[1]);                                            // Translator: second level, menu stays open
+    expect(go).not.toHaveBeenCalled();
+    options = within(screen.getByRole("listbox")).getAllByRole("option");
+    expect(options.map((o) => within(o).getByText(/^(Back|Certified Translator|Court Certified Translator|Advocate Translator)$/).textContent)).toEqual(["Back", "Certified Translator", "Court Certified Translator", "Advocate Translator"]);
+    fireEvent.click(options[3]);
+    expect(go).toHaveBeenCalledWith("/signin/advocate_translator");
     expect(screen.queryByRole("listbox")).toBeNull();                       // closes after choosing
-    fireEvent.click(within(screen.getByRole("banner")).getByText("Sign in"));
-    fireEvent.click(within(screen.getByRole("listbox")).getAllByRole("option")[2]);
-    expect(go).toHaveBeenCalledWith("/signin/court_certified");
+    fireEvent.click(within(screen.getByRole("banner")).getByText("Sign in"));   // reopens at the first level, and Customer goes straight through
+    fireEvent.click(within(screen.getByRole("listbox")).getAllByRole("option")[0]);
+    expect(go).toHaveBeenCalledWith("/signin/customer");
   });
 
   it("the home page is simple: no pricing section, no FAQ, no admin button", () => {
@@ -71,7 +74,9 @@ describe("landing & sign-in", () => {
     fireEvent.click(within(screen.getByRole("banner")).getByText("Sign in"));
     const list = screen.getByRole("listbox");
     fireEvent.keyDown(list, { key: "ArrowDown" });
-    fireEvent.keyDown(list, { key: "Enter" });
+    fireEvent.keyDown(list, { key: "Enter" });                              // Translator → second level
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "ArrowDown" });   // Back → Certified
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Enter" });
     expect(go).toHaveBeenCalledWith("/signin/certified");
     fireEvent.click(within(screen.getByRole("banner")).getByText("Sign in"));
     fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });

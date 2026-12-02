@@ -3,12 +3,13 @@ import { AdminAuthError, adminApi } from "../../api";
 import { Icon } from "../../icons";
 import type { LogEntry, LogKind, LogLevel, LogList, LogSummary, RouteStat, TokenRow } from "../../types";
 import { Empty, Spinner, fmtDateTime } from "../../ui";
+import { Pager } from "./adminKit";
 
 const KINDS: { id: "" | LogKind; label: string }[] = [
   { id: "", label: "All activity" }, { id: "request", label: "API requests" }, { id: "translation", label: "Translations" }, { id: "payment", label: "Payments" },
-  { id: "auth", label: "Sign-ins" }, { id: "security", label: "Security" }, { id: "error", label: "Errors" }, { id: "system", label: "System" },
+  { id: "auth", label: "Sign-ins" }, { id: "security", label: "Security" }, { id: "admin", label: "Admin actions" }, { id: "error", label: "Errors" }, { id: "system", label: "System" },
 ];
-const LEVELS: { id: "" | LogLevel; label: string }[] = [{ id: "", label: "All levels" }, { id: "info", label: "Info" }, { id: "warn", label: "Warnings" }, { id: "error", label: "Errors" }];
+const LEVELS: { id: "" | LogLevel; label: string }[] = [{ id: "", label: "Any status" }, { id: "info", label: "Success / info" }, { id: "warn", label: "Warnings" }, { id: "error", label: "Failed / errors" }];
 const WINDOWS = [{ h: 1, label: "Last hour" }, { h: 6, label: "Last 6 hours" }, { h: 24, label: "Last 24 hours" }, { h: 168, label: "Last 7 days" }, { h: 720, label: "Last 30 days" }];
 const LEVEL_BADGE: Record<LogLevel, string> = { info: "b-info", warn: "b-warn", error: "b-danger" };
 const PAGE = 50;
@@ -31,36 +32,45 @@ export default function AdminLogs({ onExpired }: { onExpired: (message: string) 
   const [summary, setSummary] = useState<LogSummary | null>(null);
   const [rows, setRows] = useState<LogEntry[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [more, setMore] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [dateFrom, setDateFrom] = useState(""); const [dateTo, setDateTo] = useState("");
+  const [userQ, setUserQ] = useState(""); const [userNeedle, setUserNeedle] = useState("");
+  const [event, setEvent] = useState(""); const [events, setEvents] = useState<string[]>([]);
+  const [requestId, setRequestId] = useState("");
+  const [related, setRelated] = useState<LogEntry[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const latest = useRef(0);
 
-  useEffect(() => { const t = window.setTimeout(() => setNeedle(query.trim()), 350); return () => window.clearTimeout(t); }, [query]);
+  useEffect(() => { const t = window.setTimeout(() => { setNeedle(query.trim()); setUserNeedle(userQ.trim()); setPage(1); }, 350); return () => window.clearTimeout(t); }, [query, userQ]);
+  useEffect(() => { adminApi<{ events: string[] }>("/admin/logs/facets").then((d) => setEvents(d.events)).catch(() => undefined); }, []);
 
   const fail = useCallback((err: unknown) => { if (err instanceof AdminAuthError) onExpired(err.message); else setError((err as Error).message); }, [onExpired]);
-  const params = useCallback((offset: number) => new URLSearchParams({ hours: String(hours), limit: String(PAGE), offset: String(offset), ...(kind ? { kind } : {}), ...(level ? { level } : {}), ...(needle ? { q: needle } : {}) }).toString(), [hours, kind, level, needle]);
+  const params = useCallback((pg: number) => new URLSearchParams({ hours: String(hours), limit: String(PAGE), page: String(pg), ...(kind ? { kind } : {}), ...(level ? { level } : {}), ...(needle ? { q: needle } : {}),
+    ...(dateFrom ? { date_from: dateFrom } : {}), ...(dateTo ? { date_to: dateTo } : {}), ...(userNeedle ? { user: userNeedle } : {}), ...(event ? { event } : {}), ...(requestId.trim() ? { request_id: requestId.trim() } : {}) }).toString(), [hours, kind, level, needle, dateFrom, dateTo, userNeedle, event, requestId]);
 
   const load = useCallback(async () => {
     const mine = ++latest.current;                      // ignore answers that arrive after a newer request
     setBusy(true); setError("");
     try {
-      const [s, l] = await Promise.all([adminApi<LogSummary>(`/admin/logs/summary?hours=${hours}`), adminApi<LogList>(`/admin/logs?${params(0)}`)]);
+      const [s, l] = await Promise.all([adminApi<LogSummary>(`/admin/logs/summary?hours=${hours}`), adminApi<LogList>(`/admin/logs?${params(page)}`)]);
       if (mine !== latest.current) return;
-      setSummary(s); setRows(l.logs); setTotal(l.total); setMore(l.has_more);
+      setSummary(s); setRows(l.logs); setTotal(l.total); setPages(l.pages ?? 1);
     } catch (err) { if (mine === latest.current) fail(err); }
     finally { if (mine === latest.current) setBusy(false); }
-  }, [hours, params, fail]);
+  }, [hours, params, page, fail]);
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (!live) return; const t = window.setInterval(() => void load(), 15000); return () => window.clearInterval(t); }, [live, load]);
 
-  async function loadMore() {
-    setBusy(true);
-    try { const l = await adminApi<LogList>(`/admin/logs?${params(rows?.length ?? 0)}`); setRows((r) => [...(r ?? []), ...l.logs]); setMore(l.has_more); setTotal(l.total); }
-    catch (err) { fail(err); } finally { setBusy(false); }
+  async function toggle(e: LogEntry) {   // open one entry in full: user name, ids and the other steps of the same request
+    if (open === e.id) { setOpen(null); return; }
+    setOpen(e.id); setRelated([]);
+    try { const d = await adminApi<{ related: LogEntry[] }>(`/admin/logs/entry/${e.id}`); setRelated(d.related); } catch (err) { if (err instanceof AdminAuthError) onExpired(err.message); }
   }
+  const resetPage = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(1); };
 
   const r = summary?.requests, t = summary?.translations, sys = summary?.system;
   const peak = Math.max(1, ...(summary?.series.map((b) => b.requests) ?? [1]));
@@ -70,7 +80,7 @@ export default function AdminLogs({ onExpired }: { onExpired: (message: string) 
       <div className="logs-bar">
         <div className="row">
           <label className="visually-hidden" htmlFor="log-window">Time window</label>
-          <select id="log-window" value={hours} onChange={(e) => setHours(Number(e.target.value))}>{WINDOWS.map((w) => <option key={w.h} value={w.h}>{w.label}</option>)}</select>
+          <select id="log-window" value={hours} onChange={(e) => { setHours(Number(e.target.value)); setPage(1); }}>{WINDOWS.map((w) => <option key={w.h} value={w.h}>{w.label}</option>)}</select>
           <label className="live-toggle"><input type="checkbox" checked={live} onChange={(e) => setLive(e.target.checked)} /> Auto-refresh (15 s)</label>
         </div>
         <button className="btn btn-outline btn-sm" onClick={() => void load()} disabled={busy}><Icon name="refresh" size={15} /> Refresh</button>
@@ -149,42 +159,54 @@ export default function AdminLogs({ onExpired }: { onExpired: (message: string) 
       <div className="card" style={{ marginTop: "1.1rem" }}>
         <div className="admin-toolbar logs-filters">
           <label className="admin-search"><Icon name="search" size={17} /><input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search message or endpoint" aria-label="Search logs" autoComplete="off" /></label>
-          <select value={kind} onChange={(e) => setKind(e.target.value as "" | LogKind)} aria-label="Filter by type">{KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
-          <select value={level} onChange={(e) => setLevel(e.target.value as "" | LogLevel)} aria-label="Filter by level">{LEVELS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
+          <select value={kind} onChange={(e) => resetPage(setKind)(e.target.value as "" | LogKind)} aria-label="Filter by type">{KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
+          <select value={level} onChange={(e) => resetPage(setLevel)(e.target.value as "" | LogLevel)} aria-label="Filter by level">{LEVELS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select>
           <span className="tiny muted" aria-live="polite">{rows ? `${n(total)} entr${total === 1 ? "y" : "ies"}` : ""}</span>
+        </div>
+        <div className="admin-toolbar logs-filters" style={{ borderTop: 0, paddingTop: 0 }}>
+          <label className="small muted">From <input type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => resetPage(setDateFrom)(e.target.value)} aria-label="From date" /></label>
+          <label className="small muted">To <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => resetPage(setDateTo)(e.target.value)} aria-label="To date" /></label>
+          <input type="search" value={userQ} onChange={(e) => setUserQ(e.target.value)} placeholder="User name" aria-label="Filter by user" autoComplete="off" />
+          <select value={event} onChange={(e) => resetPage(setEvent)(e.target.value)} aria-label="Filter by activity">{[<option key="" value="">Any activity</option>, ...events.map((x) => <option key={x} value={x}>{x.replace(/_/g, " ")}</option>)]}</select>
+          <input type="search" value={requestId} onChange={(e) => resetPage(setRequestId)(e.target.value)} placeholder="Request / job ID" aria-label="Filter by request ID" autoComplete="off" />
+          {(dateFrom || dateTo || userQ || event || requestId) && <button className="link-btn small" onClick={() => { setDateFrom(""); setDateTo(""); setUserQ(""); setEvent(""); setRequestId(""); setPage(1); }}>Clear filters</button>}
         </div>
         {rows === null ? <div className="center muted" style={{ padding: "2rem" }}><Spinner /></div>
           : rows.length === 0 ? <Empty title="No activity found">Nothing matches these filters in this time window.</Empty>
           : (
             <div className="table-wrap" style={{ opacity: busy ? .6 : 1 }}>
               <table className="table logs-table stack-sm">
-                <thead><tr><th>Time</th><th>Level</th><th>Type</th><th>Activity</th><th>Status</th><th style={{ textAlign: "right" }}>Time (ms)</th></tr></thead>
+                <thead><tr><th>Time</th><th>Status</th><th>Type</th><th>User</th><th>Activity</th><th>HTTP</th><th style={{ textAlign: "right" }}>Time (ms)</th></tr></thead>
                 <tbody>{rows.map((e) => (
                   <Fragment key={e.id}>
-                    <tr className={`log-row${open === e.id ? " open" : ""}`} onClick={() => setOpen(open === e.id ? null : e.id)} tabIndex={0} aria-expanded={open === e.id}
-                      onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); setOpen(open === e.id ? null : e.id); } }}>
+                    <tr className={`log-row${open === e.id ? " open" : ""}`} onClick={() => void toggle(e)} tabIndex={0} aria-expanded={open === e.id}
+                      onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); void toggle(e); } }}>
                       <td data-label="Time" className="nowrap small">{fmtDateTime(e.at)}</td>
-                      <td data-label="Level"><span className={`badge ${LEVEL_BADGE[e.level]}`}>{e.level}</span></td>
+                      <td data-label="Status"><span className={`badge ${LEVEL_BADGE[e.level]}`}>{e.level === "info" ? "success" : e.level === "error" ? "failed" : "warning"}</span></td>
                       <td data-label="Type" className="small" style={{ textTransform: "capitalize" }}>{e.kind}</td>
-                      <td data-label="Activity" className="log-msg">{e.message}</td>
-                      <td data-label="Status" className={`mono ${statusCls(e.status)}`}>{e.status ?? "—"}</td>
+                      <td data-label="User" className="small">{e.user_name ?? (e.user ? "—" : "")}{e.role && <div className="tiny muted">{e.role}</div>}</td>
+                      <td data-label="Activity" className="log-msg">{e.message}{e.event && <div className="tiny muted mono">{e.event}</div>}</td>
+                      <td data-label="HTTP" className={`mono ${statusCls(e.status)}`}>{e.status ?? "—"}</td>
                       <td data-label="Time (ms)" className="mono" style={{ textAlign: "right" }}>{e.ms != null ? Math.round(e.ms) : "—"}</td>
                     </tr>
                     {open === e.id && (
-                      <tr className="log-detail"><td colSpan={6}>
+                      <tr className="log-detail"><td colSpan={7}>
                         <div className="kv small">
                           <span>When</span><b>{new Date(e.at).toLocaleString("en-IN")}</b>
                           {e.path && <><span>Endpoint</span><b className="mono">{e.method} {e.path}</b></>}
-                          {e.user && <><span>User</span><b className="mono">{e.user}{e.role ? ` (${e.role})` : ""}</b></>}
+                          {(e.user || e.user_name) && <><span>User</span><b>{e.user_name ?? "—"}{e.role ? ` (${e.role})` : ""} <span className="mono muted">{e.user}</span></b></>}
+                          {e.event && <><span>Activity type</span><b className="mono">{e.event}</b></>}
+                          {e.request_id && <><span>Request / job ID</span><b className="mono">{e.request_id}</b></>}
                           {e.ip && <><span>Network address</span><b className="mono">{e.ip}</b></>}
                         </div>
                         {e.meta && <pre className="log-meta">{JSON.stringify(e.meta, null, 2)}</pre>}
+                        {related.length > 0 && <div style={{ marginTop: ".7rem" }}><div className="small"><strong>Same request — timeline</strong></div><ol className="small muted" style={{ margin: ".3rem 0 0", paddingLeft: "1.1rem" }}>{related.map((x) => <li key={x.id}>{fmtDateTime(x.at)} — {x.message}</li>)}</ol></div>}
                       </td></tr>)}
                   </Fragment>))}
                 </tbody>
               </table>
-              {more && <div className="center" style={{ padding: "1rem" }}><button className="btn btn-outline" onClick={() => void loadMore()} disabled={busy}>{busy ? <Spinner /> : `Load ${PAGE} more`}</button></div>}
             </div>)}
+        {rows && rows.length > 0 && <Pager page={page} pages={pages} total={total} onPage={setPage} />}
       </div>
     </div>
   );

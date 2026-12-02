@@ -6,7 +6,7 @@ import { getAdminToken, setAdminToken, setToken } from "../api";
 interface Call { method: string; url: string; auth: string | null; body?: Record<string, unknown> }
 type Handler = (call: Call) => [number, unknown];
 let calls: Call[] = [];
-const adminCalls = () => calls.filter((c) => c.url.startsWith("/api/admin"));
+const adminCalls = () => calls.filter((c) => c.url.startsWith("/api/admin") && !c.url.endsWith("/admin/status"));   // (the public status check is not "admin data")
 const decisionCall = () => calls.find((c) => c.method === "POST" && c.url.endsWith("/decision"));
 
 function mock(routes: Record<string, Handler>) {
@@ -29,11 +29,14 @@ const sub = (over: Record<string, unknown> = {}) => ({
   checks: [{ name: "Legal name", passed: true, detail: "ok" }, { name: "Name matches account", passed: false, detail: "Legal name differs from the name on your account (manual review needed)." }], ...over,
 });
 const listing = (rows: unknown[], counts = { pending: rows.length, verified: 0, rejected: 0 }): [number, unknown] => [200, { submissions: rows, counts }];
-const LOGIN: Record<string, Handler> = { "POST /api/admin/login": (c) => (c.body?.key === "right-key" ? [200, { token: "ADMINTOKEN", expires_in: 7200 }] : [401, { detail: "Invalid admin key" }]) };
+const OVERVIEW = { users: { customers: 4, professionals: 2, suspended: 0 }, kyc: { pending: 1, verified: 1, rejected: 0, not_submitted: 0 }, orders: { total: 3, processing: 0, completed: 3, failed: 0 },
+  jobs: { open: 0, in_progress: 0, completed: 0 }, payments: { succeeded: 2, failed: 0, revenue: 500, currency: "INR", symbol: "₹" }, admins: { total: 1, active: 1 } };
+const LOGIN: Record<string, Handler> = { "GET /api/admin/overview": () => [200, OVERVIEW], "POST /api/admin/login": (c) => (c.body?.key === "right-key" ? [200, { token: "ADMINTOKEN", expires_in: 7200 }] : [401, { detail: "Invalid admin key" }]) };
 
 async function signIn() {
-  fireEvent.change(screen.getByLabelText("Admin key"), { target: { value: "right-key" } });
+  fireEvent.change(await screen.findByLabelText("Admin key"), { target: { value: "right-key" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Verification" }));   // the console opens on Overview; applications are one click away
   await screen.findByText("Verification applications");
 }
 
@@ -59,7 +62,7 @@ describe("admin route and protection", () => {
   it("a wrong key shows the server's message and leaves no session behind", async () => {
     mock(LOGIN);
     render(<App />);
-    fireEvent.change(screen.getByLabelText("Admin key"), { target: { value: "nope" } });
+    fireEvent.change(await screen.findByLabelText("Admin key"), { target: { value: "nope" } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByText("Invalid admin key");
     expect(getAdminToken()).toBeNull(); expect(sessionStorage.getItem("glt_admin_token")).toBeNull();
@@ -80,7 +83,7 @@ describe("admin route and protection", () => {
 
   it("an expired session sends the admin back to sign-in with a message", async () => {
     setAdminToken("OLD");
-    mock({ "GET /api/admin/kyc": () => [401, { detail: "Your admin session has expired or is invalid. Please sign in again." }] });
+    mock({ "GET /api/admin/overview": () => [401, { detail: "Your admin session has expired or is invalid. Please sign in again." }] });
     render(<App />);
     await screen.findByText(/session has expired/);
     expect(screen.getByText("Administrator sign in")).toBeTruthy();
@@ -278,13 +281,13 @@ describe("back to home from the admin pages", () => {
     home();
     render(<App />);
     await signIn();
-    fireEvent.click(screen.getByRole("button", { name: /Back to home/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Back to the website/ }));
     expect(await screen.findByText(/Translate legal documents/)).toBeTruthy();
     expect(window.location.pathname).toBe("/");
     expect(getAdminToken()).toBe("ADMINTOKEN");                                       // leaving the page is not signing out
     cleanup();                                                                       // later the admin types /admin again
     window.history.replaceState(null, "", "/admin");
     render(<App />);
-    expect(await screen.findByText("Verification applications")).toBeTruthy();        // straight back in, no key needed
+    expect(await screen.findByText("Awaiting KYC review")).toBeTruthy();        // straight back in (on the Overview), no key needed
   });
 });

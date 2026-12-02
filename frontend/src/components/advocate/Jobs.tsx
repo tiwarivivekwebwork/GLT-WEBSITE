@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, downloadFile, post, uploadWithProgress } from "../../api";
 import { Icon } from "../../icons";
-import type { CertType, Job, ProviderType } from "../../types";
+import type { CertType, Job, ProviderType, Workload } from "../../types";
 import { Empty, Spinner, fmtDateTime, money, useToast } from "../../ui";
 
 const TYPE_LABEL: Record<CertType, string> = { certified: "Certified", court_certified: "Court Certified", advocate_translator: "Advocate Translator" };
@@ -19,11 +19,14 @@ export default function Jobs({ kind }: { kind: ProviderType }) {
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [eligible, setEligible] = useState<CertType[]>([]);   // the job types this account type may take (decided by the server)
   const [busy, setBusy] = useState<string | null>(null);
+  const [load_, setWorkload] = useState<Workload | null>(null);   // how many jobs you hold, the limit, and the availability switch
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 30000); return () => window.clearInterval(t); }, []);
 
   const load = useCallback(async () => {
     try {
-      const d = await api<{ jobs: Job[]; eligible: CertType[] }>(`/advocate/jobs?scope=${tab}${tab === "open" && type ? `&type=${type}` : ""}`);
-      setJobs(d.jobs); setEligible(d.eligible);
+      const d = await api<{ jobs: Job[]; eligible: CertType[]; workload?: Workload }>(`/advocate/jobs?scope=${tab}${tab === "open" && type ? `&type=${type}` : ""}`);
+      setJobs(d.jobs); setEligible(d.eligible); if (d.workload) setWorkload(d.workload);
     }
     catch (err) { toast((err as Error).message, "error"); setJobs((j) => j ?? []); }
   }, [tab, type, toast]);
@@ -36,8 +39,26 @@ export default function Jobs({ kind }: { kind: ProviderType }) {
     finally { setBusy(null); }
   }
 
+  async function decline(id: string) {
+    setBusy(id);
+    try { toast((await post<{ message: string }>(`/advocate/jobs/${id}/decline`, {})).message); void load(); }
+    catch (err) { toast((err as Error).message, "error"); void load(); }
+    finally { setBusy(null); }
+  }
+  async function setAvailable(available: boolean) {
+    try { await post(`/advocate/availability`, { available }); toast(available ? "You're available for new jobs." : "You're unavailable — new jobs won't be offered to you."); void load(); }
+    catch (err) { toast((err as Error).message, "error"); }
+  }
+
   return (
     <>
+      {load_ && (
+        <div className="card card-pad workload-bar">
+          <div><strong>{load_.offered + load_.in_progress} of {load_.limit}</strong> job slots in use <span className="muted small">· {load_.offered} offered to you, {load_.in_progress} in progress</span>
+            <div className="meter" role="img" aria-label={`${load_.offered + load_.in_progress} of ${load_.limit} slots used`}><span style={{ width: `${Math.min(100, ((load_.offered + load_.in_progress) / load_.limit) * 100)}%` }} /></div></div>
+          <label className="switch-row"><input type="checkbox" role="switch" checked={load_.available} onChange={(e) => void setAvailable(e.target.checked)} /><span>{load_.available ? "Available for new jobs" : "Unavailable"}</span></label>
+        </div>
+      )}
       <div className="spread">
         <div className="sub-tabs" style={{ marginBottom: ".5rem", flex: 1 }}>
           <button className={tab === "open" ? "active" : ""} onClick={() => setTab("open")}>Open jobs</button>
@@ -54,20 +75,28 @@ export default function Jobs({ kind }: { kind: ProviderType }) {
       <p className="small muted" style={{ margin: ".4rem 0 0" }}>{HINT[kind]}</p>
       <div style={{ marginTop: "1rem" }}>
         {jobs === null ? <div className="center muted" style={{ padding: "3rem" }}><Spinner /></div>
-          : jobs.length === 0 ? <div className="card"><Empty title={tab === "open" ? "No open jobs right now" : "You haven't accepted any jobs yet"}>{tab === "open" ? "New certification requests from customers appear here." : "Accept a job from the Open jobs tab."}</Empty></div>
-          : jobs.map((j) => tab === "open" ? (
+          : jobs.length === 0 ? <div className="card"><Empty title={tab === "open" ? "No open jobs right now" : "You haven't accepted any jobs yet"}>{tab === "open" ? "New certification requests from customers appear here." : "Accept a job from the Open jobs tab, or wait for one to be offered to you."}</Empty></div>
+          : jobs.map((j) => tab === "open" || j.status === "assigned" ? (
             <div className="card job" key={j.id}>
               <div>
-                <div className="row" style={{ gap: ".5rem" }}><span className="badge b-gold">{j.label}</span>{j.urgency && j.urgency !== "normal" && <span className={`badge ${j.urgency === "express" ? "b-danger" : "b-warn"}`}>{j.urgency === "express" ? "Express" : "Urgent"}</span>}<span className="small muted">{j.due_at ? `Due ${fmtDateTime(j.due_at)}` : fmtDateTime(j.created_at)}</span></div>
+                <div className="row" style={{ gap: ".5rem" }}>{j.status === "assigned" && <span className="badge b-info">Offered to you</span>}<span className="badge b-gold">{j.label}</span>{j.ref && <span className="small muted mono">{j.ref}</span>}{j.urgency && j.urgency !== "normal" && <span className={`badge ${j.urgency === "express" ? "b-danger" : "b-warn"}`}>{j.urgency === "express" ? "Express" : "Urgent"}</span>}<span className="small muted">{j.due_at ? `Due ${fmtDateTime(j.due_at)}` : fmtDateTime(j.created_at)}</span></div>
                 <div style={{ margin: ".55rem 0 .2rem", fontWeight: 700, color: "var(--navy-900)" }}>{j.source_language ?? "Auto"} → {j.target_language} · {j.pages} page{j.pages > 1 ? "s" : ""}</div>
                 <div className="small muted">{j.accuracy != null ? `AI draft quality (est.): ${j.accuracy}/100` : "No AI quality estimate"} · document name shown after you accept</div>
               </div>
-              <div className="payout"><b>{money(j.payout)}</b><span>Your payout</span><button className="btn btn-primary btn-sm btn-block" style={{ marginTop: ".6rem" }} disabled={busy === j.id} onClick={() => void accept(j.id)}>{busy === j.id ? <Spinner /> : "Accept job"}</button></div>
+              <div className="payout"><b>{money(j.payout)}</b><span>Your payout</span><button className="btn btn-primary btn-sm btn-block" style={{ marginTop: ".6rem" }} disabled={busy === j.id} onClick={() => void accept(j.id)}>{busy === j.id ? <Spinner /> : "Accept job"}</button>
+                {j.status === "assigned" && <><button className="btn btn-outline btn-sm btn-block" style={{ marginTop: ".4rem" }} disabled={busy === j.id} onClick={() => void decline(j.id)}>Decline</button>
+                  {j.offer_expires_at && <span className="tiny muted">{minutesLeft(j.offer_expires_at, now)}</span>}</>}</div>
             </div>
           ) : <MyJob key={j.id} job={j} onDone={load} />)}
       </div>
     </>
   );
+}
+
+/** "Respond within 24 min" / "Offer expired" for an offer's deadline. */
+function minutesLeft(iso: string, now: number): string {
+  const m = Math.ceil((new Date(iso).getTime() - now) / 60000);
+  return m <= 0 ? "Offer is expiring…" : `Respond within ${m} min`;
 }
 
 // What a certifier must declare depends on the kind of job: a certificate of accuracy, a court submission record, or an attestation.

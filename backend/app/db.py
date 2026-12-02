@@ -44,8 +44,10 @@ certifications = db["certifications"]
 earnings = db["earnings"]
 kyc = db["kyc"]
 pending_signups = db["pending_signups"]  # sign-ups waiting for the e-mailed code
+admins = db["admins"]  # administrator accounts (separate from customers / translators)
 password_resets = db["password_resets"]  # one-time reset links (only a keyed hash of the token is stored)
 admin_audit = db["admin_audit"]  # every admin decision (who/what/when)
+notifications = db["notifications"]  # in-app notices for customers and translators (assignment / progress)
 activity_logs = db["activity_logs"]  # backend activity for the admin Logs page (requests, translations, payments, errors)
 
 SEED_LEADS = [
@@ -86,11 +88,17 @@ def init_db() -> None:
     kyc.create_index([("user_id", ASCENDING)], unique=True)
     kyc.create_index([("status", ASCENDING), ("submitted_at", ASCENDING)])
     pending_signups.create_index([("purge_at", ASCENDING)], expireAfterSeconds=0)  # Mongo deletes abandoned sign-ups itself
+    admins.create_index([("email", ASCENDING)], unique=True)
     password_resets.create_index([("purge_at", ASCENDING)], expireAfterSeconds=0)  # Mongo deletes old links itself
     password_resets.create_index([("user_id", ASCENDING), ("created_at", -1)])
     translation_requests.create_index([("created_at", -1)])  # language statistics
     admin_audit.create_index([("at", -1)])
     activity_logs.create_index([("at", ASCENDING)], expireAfterSeconds=settings.log_retention_days * 86400)  # Mongo deletes old entries itself
+    notifications.create_index([("user_id", ASCENDING), ("created_at", -1)])
+    notifications.create_index([("created_at", ASCENDING)], expireAfterSeconds=90 * 86400)
+    certifications.create_index([("status", ASCENDING), ("advocate_id", ASCENDING)])
+    activity_logs.create_index([("user", ASCENDING), ("at", -1)])
+    activity_logs.create_index([("event", ASCENDING), ("at", -1)])
     activity_logs.create_index([("kind", ASCENDING), ("at", -1)])
     activity_logs.create_index([("level", ASCENDING), ("at", -1)])
     # A server restart kills in-flight background translations: never leave them "processing" forever

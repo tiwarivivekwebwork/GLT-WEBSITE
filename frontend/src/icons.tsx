@@ -37,6 +37,7 @@ const PATHS: Record<string, string> = {
   search: "M11 19a8 8 0 100-16 8 8 0 000 16zM21 21l-4.3-4.3",
   clock: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2",
   alert: "M12 3l10 18H2L12 3zM12 10v5M12 18h.01",
+  bell: "M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0",
 };
 
 export type IconName = keyof typeof PATHS;

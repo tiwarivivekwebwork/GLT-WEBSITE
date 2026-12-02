@@ -13,3 +13,4 @@ email-validator>=2.1
 mongomock>=4.1
 redis>=5.0
 cryptography>=42.0
+segno>=1.6

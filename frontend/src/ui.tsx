@@ -29,6 +29,7 @@ export const STATUS_BADGE: Record<RequestStatus, { cls: string; text: string }> 
 };
 export const CERT_BADGE: Record<string, { cls: string; text: string }> = {
   open: { cls: "b-warn", text: "Waiting for a professional" },
+  assigned: { cls: "b-info", text: "Assigned — awaiting acceptance" },
   in_progress: { cls: "b-info", text: "In progress" },
   completed: { cls: "b-success", text: "Completed" },
   cancelled: { cls: "b-muted", text: "Cancelled" },

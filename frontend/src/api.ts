@@ -1,3 +1,4 @@
+import type { AdminPublicStatus, AdminSession } from "./types";
 const API = "/api";
 const TOKEN_KEY = "glt_token";
 
@@ -94,6 +95,34 @@ export async function adminLogin(key: string): Promise<void> {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(errorMessage(data, "Sign-in failed"));
   setAdminToken((data as { token: string }).token);
+}
+
+/** What the sign-in page should offer (public; carries no secrets). */
+export async function adminPublicStatus(): Promise<AdminPublicStatus> {
+  const res = await fetch(API + "/admin/status");
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorMessage(data, "Could not reach the server"));
+  return data as AdminPublicStatus;
+}
+async function adminPublic<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(API + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorMessage(data, "Something went wrong"));
+  return data as T;
+}
+/** Creates THE super admin (needs the server's ADMIN_KEY once). */
+export const adminSetup = (body: { key: string; name: string; email: string; password: string }) => adminPublic<{ message: string }>("/admin/setup", body);
+/** Email + password (+ authenticator code). Returns `{needs_code:true}` until the code is supplied, then stores the session token. */
+export async function adminAccountLogin(email: string, password: string, code?: string): Promise<AdminSession | { needs_code: true }> {
+  const data = await adminPublic<AdminSession | { needs_code: true }>("/admin/auth/login", { email, password, code: code || undefined });
+  if ("token" in data) setAdminToken(data.token);
+  return data;
+}
+/** Calls that return a fresh session token (password change, authenticator confirmed): keep it. */
+export async function adminSessionApi(path: string, body?: unknown): Promise<AdminSession> {
+  const data = await adminApi<AdminSession>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+  setAdminToken(data.token);
+  return data;
 }
 
 async function adminFetch(path: string, options: RequestInit = {}): Promise<Response> {

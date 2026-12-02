@@ -4,8 +4,9 @@ import { Icon, IconName } from "../icons";
 export interface DropdownOption { id: string; label: string; blurb: string; icon: IconName }
 
 // An accessible dropdown (button + listbox): click to open, arrow keys to move, Enter to choose, Esc / outside click to close.
-export function TypeDropdown({ trigger, title, options, value, onSelect, variant = "menu", align = "right" }: {
-  trigger: ReactNode; title?: string; options: DropdownOption[]; value?: string; onSelect: (id: string) => void; variant?: "menu" | "field"; align?: "left" | "right";
+export function TypeDropdown({ trigger, title, options, value, onSelect, onClose, variant = "menu", align = "right" }: {
+  trigger: ReactNode; title?: string; options: DropdownOption[]; value?: string; variant?: "menu" | "field"; align?: "left" | "right";
+  onSelect: (id: string) => void | "stay"; onClose?: () => void;   // onSelect may return "stay" to keep the menu open (a choice that opens a second level)
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -19,7 +20,9 @@ export function TypeDropdown({ trigger, title, options, value, onSelect, variant
   }, []);
   useEffect(() => { if (open) { setActive(Math.max(0, options.findIndex((o) => o.id === value))); window.setTimeout(() => list.current?.focus(), 0); } }, [open, options, value]);
 
-  const choose = (id: string) => { setOpen(false); onSelect(id); };
+  const wasOpen = useRef(false);
+  useEffect(() => { if (wasOpen.current && !open) onClose?.(); wasOpen.current = open; }, [open, onClose]);
+  const choose = (id: string) => { if (onSelect(id) !== "stay") setOpen(false); };
   function onKey(e: KeyboardEvent) {
     if (e.key === "Escape") { setOpen(false); }
     else if (e.key === "ArrowDown") { e.preventDefault(); setActive((i) => (i + 1) % options.length); }

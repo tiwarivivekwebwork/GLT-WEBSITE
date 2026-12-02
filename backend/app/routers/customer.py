@@ -1,4 +1,5 @@
 import logging
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -10,7 +11,7 @@ from .. import db as database
 from .. import pricing
 from ..config import settings
 from ..security import require_role
-from ..services import activity, complexity as complexity_service, files, usage
+from ..services import activity, allocation, complexity as complexity_service, files, usage
 from ..services.document_translate import OUTPUT_EXT, OUTPUT_MIME, estimate_pages, sample_text, translate_document
 from ..services.pdf_compress import compress_pdf
 from ..services.preview import make_preview
@@ -69,13 +70,18 @@ def _run_translation(request_id, path: Path, mime: str, target: str, source: str
     def progress(done: int, total: int) -> None:
         update({"progress": round(100 * done / max(1, total))})
 
+    used = None   # the usage record of this job (set once the AI work starts) — kept even when the job fails, because the tokens were still spent
+
     def fail(summary: str, error: str, status: str = "failed", level: str = "error") -> None:
-        update({"status": status, "result_summary": summary, "translation_error": error})
-        activity.log("error", f"Translation failed: {error}"[:300], level, user=client_id, role="customer", request_id=str(request_id), urgency=urgency, mime=mime)
+        spent = {"usage": {**used.as_dict(), "seconds": round(time.perf_counter() - started, 1), "failed": True}} if used is not None and used.calls else {}
+        update({"status": status, "result_summary": summary, "translation_error": error, "completed_at": database.now(), "processing_seconds": round(time.perf_counter() - started, 1), **spent})
+        activity.log("error", f"Translation failed: {error}"[:300], level, user=client_id, role="customer", event="translation_failed", request_id=str(request_id), urgency=urgency, mime=mime)
 
     lane = _SLOTS if urgency == "normal" else _PRIORITY_SLOTS
+    started = time.perf_counter()
     with lane:
         started = time.perf_counter()
+        update({"started_at": database.now()})
         work, shrunk = path, None
         try:
             # Very large PDFs (default: over 500 MB) are shrunk first: faster, and far fewer pictures for the translator to carry.
@@ -92,7 +98,8 @@ def _run_translation(request_id, path: Path, mime: str, target: str, source: str
             # How hard is this text? Easy text gets a lean prompt and no extra "thinking" (fewer tokens, lower price); dense legal text gets more.
             analysis = complexity_service.analyze(sample_text(work, mime), target)
             update({"pages": pages, "complexity": analysis})
-            with usage.track(analysis["level"]) as used:
+            with usage.track(analysis["level"]) as tracker:
+                used = tracker
                 preview, detected, quality = translate_document(work, mime, out_path, target, source, progress)
             seconds = round(time.perf_counter() - started, 1)
             update({
@@ -100,9 +107,10 @@ def _run_translation(request_id, path: Path, mime: str, target: str, source: str
                 "translated_filename": out_path.name, "output_format": OUTPUT_EXT[mime], "quality": quality,
                 "result_summary": f"Translated the full document ({len(preview):,} characters) from {detected} to {target}.",
                 "source_language": detected, "usage": {**used.as_dict(), "seconds": seconds},
+                "completed_at": database.now(), "processing_seconds": seconds,
             })
             activity.log("translation", f"Translated {pages} page(s) · {analysis['level']} · {used.total_tokens:,} tokens", "info",
-                         user=client_id, role="customer", request_id=str(request_id), pages=pages, complexity=analysis["level"],
+                         user=client_id, role="customer", event="translation_completed", request_id=str(request_id), pages=pages, complexity=analysis["level"],
                          complexity_score=analysis["score"], urgency=urgency, seconds=seconds, source=detected, target=target, doc_type=OUTPUT_EXT[mime],
                          tokens_per_page=round(used.total_tokens / max(1, pages)), **used.as_dict())
         except NotConfiguredError:
@@ -151,8 +159,11 @@ def create_request(
         "client_id": user["_id"], "original_filename": name, "stored_filename": stored, "file_size": size,
         "mime_type": mime, "source_language": source_language, "target_language": target_language,
         "urgency": urgency, "status": "processing", "progress": 0, "payment_status": "unpaid", "created_at": database.now(),
+        "ref": f"TR-{database.now():%Y%m%d}-{secrets.randbelow(900000) + 100000}", "translation_type": "ai",
     }
     request_id = database.translation_requests.insert_one(row).inserted_id
+    activity.log("translation", f"Document uploaded and translation requested ({name[:60]})", "info", user=user["_id"], role="customer", event="translation_requested", request_id=str(request_id),
+                 ref=row["ref"], size_bytes=size, source=source_language, target=target_language, urgency=urgency)
     out_path = user_dir / f"translated-{Path(stored).stem}.{OUTPUT_EXT.get(mime, 'bin')}"
     background.add_task(_run_translation, request_id, path, mime, target_language, source_language, out_path, urgency, user["_id"])
     return {"request": _public(database.translation_requests.find_one({"_id": request_id}))}
@@ -193,7 +204,8 @@ def download_translation(request_id: str, user: dict = customer_only):
 
 # ---------- certifications (ordered after a download) ----------
 def _cert_public(c: dict) -> dict:
-    out = database.serialize(c, hide=("customer_id", "advocate_id", "certified_filename", "payment_id"))
+    out = database.serialize(c, hide=("customer_id", "advocate_id", "certified_filename", "payment_id", "history", "declined_by", "assigned_by", "attempts", "offer_expires_at"))
+    out["stage"] = allocation.stage(c)
     out["label"] = pricing.label(c["type"])
     out["has_file"] = bool(c.get("certified_filename"))
     req = database.translation_requests.find_one({"_id": c["request_id"]}, {"original_filename": 1, "target_language": 1})
@@ -236,7 +248,7 @@ def summary(user: dict = customer_only):
         "avg_accuracy": round(sum(scores) / len(scores)) if scores else None,
         "total_spent": sum(p["amount"] for p in paid),
         "spent_this_month": sum(p["amount"] for p in paid if (p["created_at"].replace(tzinfo=month_start.tzinfo) >= month_start)),
-        "certifications_active": sum(1 for c in certs if c["status"] in ("open", "in_progress")),
+        "certifications_active": sum(1 for c in certs if c["status"] in ("open", "assigned", "in_progress")),
         "certifications_done": sum(1 for c in certs if c["status"] == "completed"),
         "currency": pricing.CURRENCY, "symbol": pricing.SYMBOL,
     }

@@ -1,6 +1,7 @@
 import hashlib
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import timedelta, timezone
 
 import bcrypt
@@ -60,6 +61,8 @@ def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer)) -
     user = database.users.find_one({"_id": database.oid(payload["sub"])})
     if not user:
         raise HTTPException(status_code=401, detail="Account no longer exists")
+    if user.get("suspended"):
+        raise HTTPException(status_code=403, detail="Your account has been suspended. Please contact support.")
     changed = user.get("password_changed_at")
     if changed:  # a password change or reset signs out every session that started before it
         changed_ts = (changed if changed.tzinfo else changed.replace(tzinfo=timezone.utc)).timestamp()
@@ -124,16 +127,33 @@ def admin_key_matches(candidate: str) -> bool:
     return bool(settings.admin_key) and secrets.compare_digest((candidate or "").encode(), settings.admin_key.encode())
 
 
-def make_admin_token() -> str:
+@dataclass
+class AdminPrincipal:
+    """Who is behind an admin request. `via` is 'account' (a named admin) or 'key' (the break-glass ADMIN_KEY)."""
+    id: str | None
+    name: str
+    email: str | None
+    role: str          # super_admin | admin
+    via: str
+    scope: str = "full"  # 'setup' = signed in but must still change the temporary password / enrol an authenticator
+
+    @property
+    def is_super(self) -> bool:
+        return self.role == "super_admin"
+
+
+def make_admin_token(admin: dict | None = None, scope: str = "full") -> str:
+    """A session token. With no `admin` this is the key sign-in (break-glass); otherwise it belongs to that named account."""
     now = database.now()
-    payload = {"typ": "admin", "sub": "admin", "jti": uuid.uuid4().hex, "iat": now, "exp": now + timedelta(seconds=settings.admin_session_seconds)}
+    payload = {"typ": "admin", "sub": str(admin["_id"]) if admin else "key", "role": admin["role"] if admin else "super_admin", "scope": scope,
+               "jti": uuid.uuid4().hex, "iat": now, "iatf": now.timestamp(), "exp": now + timedelta(seconds=settings.admin_session_seconds)}
     return jwt.encode(payload, _admin_secret(), algorithm="HS256")
 
 
-def require_admin(creds: HTTPAuthorizationCredentials | None = Depends(bearer), x_admin_key: str | None = Header(default=None)) -> str:
-    """Admin routes accept the session token from POST /api/admin/login (Authorization: Bearer ...).
-    The raw key in an X-Admin-Key header still works too, for scripts and the /docs page."""
-    if not settings.admin_key:
+def _principal(creds: HTTPAuthorizationCredentials | None, x_admin_key: str | None, allow_setup: bool) -> AdminPrincipal:
+    from .services import admin_accounts as accounts
+
+    if not settings.admin_key and not accounts.any_accounts():
         raise HTTPException(503, "Admin review is disabled. Set ADMIN_KEY in .env and restart to enable it.")
     if creds is not None:
         try:
@@ -142,9 +162,43 @@ def require_admin(creds: HTTPAuthorizationCredentials | None = Depends(bearer), 
             raise HTTPException(401, ADMIN_AUTH_MESSAGE)
         if payload.get("typ") != "admin":
             raise HTTPException(401, ADMIN_AUTH_MESSAGE)
-        return "admin"
+        sub = payload.get("sub")
+        if sub in ("key", "admin"):          # ("admin" = tokens issued before accounts existed)
+            if not accounts.key_login_allowed():
+                raise HTTPException(401, ADMIN_AUTH_MESSAGE)
+            return AdminPrincipal(None, "Admin key", None, accounts.SUPER, "key")
+        try:
+            admin = database.admins.find_one({"_id": database.oid(sub)})
+        except HTTPException:
+            admin = None
+        if not admin or not admin.get("active", True):
+            raise HTTPException(401, ADMIN_AUTH_MESSAGE)          # a deactivated admin loses access immediately
+        valid_after = admin.get("sessions_valid_after")
+        if valid_after and float(payload.get("iatf", 0)) < (valid_after if valid_after.tzinfo else valid_after.replace(tzinfo=timezone.utc)).timestamp():
+            raise HTTPException(401, ADMIN_AUTH_MESSAGE)          # password changed / reset: older sessions are gone
+        scope = payload.get("scope", "full")
+        if scope != "full" and not allow_setup:
+            raise HTTPException(403, "Finish setting up your account first: choose a new password and add the authenticator app.")
+        return AdminPrincipal(str(admin["_id"]), admin["name"], admin["email"], admin["role"], "account", scope)
     if x_admin_key is not None:
-        if not admin_key_matches(x_admin_key):
+        if not accounts.key_login_allowed() or not admin_key_matches(x_admin_key):
             raise HTTPException(401, "Invalid admin key")
-        return "admin"
+        return AdminPrincipal(None, "Admin key", None, accounts.SUPER, "key")
     raise HTTPException(401, "Admin sign-in required.")
+
+
+def require_admin(creds: HTTPAuthorizationCredentials | None = Depends(bearer), x_admin_key: str | None = Header(default=None)) -> AdminPrincipal:
+    """Any signed-in administrator (admin or super admin) who has finished account setup.
+    The raw key in an X-Admin-Key header still works (while key sign-in is allowed), for scripts and the /docs page."""
+    return _principal(creds, x_admin_key, allow_setup=False)
+
+
+def admin_any_scope(creds: HTTPAuthorizationCredentials | None = Depends(bearer), x_admin_key: str | None = Header(default=None)) -> AdminPrincipal:
+    """Like require_admin, but also lets someone who still has to finish setup in (used by the password / authenticator pages only)."""
+    return _principal(creds, x_admin_key, allow_setup=True)
+
+
+def require_super(admin: AdminPrincipal = Depends(require_admin)) -> AdminPrincipal:
+    if not admin.is_super:
+        raise HTTPException(403, "Only the super admin can do this.")
+    return admin

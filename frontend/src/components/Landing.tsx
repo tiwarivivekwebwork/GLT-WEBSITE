@@ -8,13 +8,17 @@ import { Logo } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
 import { TypeDropdown } from "./TypeDropdown";
 
-const SIGNIN_OPTIONS: DropdownOption[] = [
+// Sign-in has just two choices; "Translator" opens a second level with every kind of translator / advocate.
+const SIGNIN_ROOT: DropdownOption[] = [
   { id: "customer", label: "Customer", blurb: "Translate documents and order certification", icon: "file" },
-  ...PROVIDERS,
+  { id: "translator", label: "Translator", blurb: "Certified, Court Certified or Advocate Translator", icon: "award" },
 ];
+const SIGNIN_BACK: DropdownOption = { id: "back", label: "Back", blurb: "Customer or Translator", icon: "back" };
 
 export default function Landing({ user, go }: { user: User | null; go: (to: string) => void }) {
   const pricing = usePricing();
+  const [translatorMenu, setTranslatorMenu] = useState(false);
+  const [mobileTranslator, setMobileTranslator] = useState(false);
   const share = pricing ? Math.round(pricing.advocate_share * 100) : 70;
   const [menu, setMenu] = useState(false);
   useEffect(() => { document.body.style.overflow = menu ? "hidden" : ""; return () => { document.body.style.overflow = ""; }; }, [menu]);
@@ -39,10 +43,15 @@ export default function Landing({ user, go }: { user: User | null; go: (to: stri
             <div className="nav-actions">
               {/* one dropdown: customer + the three professional types */}
               <TypeDropdown
-                title="Sign in as"
+                title={translatorMenu ? "Sign in as a translator" : "Sign in as"}
                 trigger={<>Sign in</>}
-                options={SIGNIN_OPTIONS}
-                onSelect={(id) => go(`/signin/${id}`)}
+                options={translatorMenu ? [SIGNIN_BACK, ...PROVIDERS] : SIGNIN_ROOT}
+                onClose={() => setTranslatorMenu(false)}
+                onSelect={(id) => {
+                  if (id === "translator") { setTranslatorMenu(true); return "stay"; }
+                  if (id === "back") { setTranslatorMenu(false); return "stay"; }
+                  go(`/signin/${id}`);
+                }}
               />
               <button className="btn btn-primary" onClick={() => go("/signup/customer")}>Get started</button>
             </div>
@@ -67,7 +76,8 @@ export default function Landing({ user, go }: { user: User | null; go: (to: stri
                     <button className="btn btn-primary btn-block btn-lg" onClick={() => nav("/signup/customer")}>Get started</button>
                     <div className="dd-label">Sign in</div>
                     <button className="btn btn-outline btn-block" onClick={() => nav("/signin/customer")}><Icon name="file" size={17} /> Customer</button>
-                    {PROVIDERS.map((p) => <button key={p.id} className="btn btn-outline btn-block" onClick={() => nav(`/signin/${p.id}`)}><Icon name={p.icon} size={17} /> {p.label}</button>)}
+                    <button className="btn btn-outline btn-block" aria-expanded={mobileTranslator} onClick={() => setMobileTranslator((o) => !o)}><Icon name="award" size={17} /> Translator <Icon name="chevron" size={15} /></button>
+                    {mobileTranslator && PROVIDERS.map((p) => <button key={p.id} className="btn btn-outline btn-block" style={{ marginLeft: "1rem", width: "calc(100% - 1rem)" }} onClick={() => nav(`/signin/${p.id}`)}><Icon name={p.icon} size={17} /> {p.label}</button>)}
                   </>
                 )}
               </div>
@@ -141,7 +151,7 @@ export default function Landing({ user, go }: { user: User | null; go: (to: stri
         <div className="container">
           <div className="footer-grid">
             <div><img src="/logo-full-white.png" alt="Global Legal Translations" /><p className="small">Legal document translation with certification by verified translators and advocates.</p></div>
-            <div><h4>Account</h4><a {...link("/signin/customer")}>Customer sign in</a><a {...link("/signin/certified")}>Certified Translator sign in</a><a {...link("/signin/court_certified")}>Court Certified Translator sign in</a><a {...link("/signin/advocate_translator")}>Advocate Translator sign in</a><a {...link("/signup/certified")}>Become a verified professional</a></div>
+            <div><h4>Account</h4><a {...link("/signin/customer")}>Customer sign in</a><a {...link("/signin/certified")}>Translator sign in</a><a {...link("/signup/certified")}>Become a verified professional</a></div>
           </div>
           <div className="footer-bottom"><span>© {new Date().getFullYear()} Global Legal Translations. All rights reserved.</span><span>Prototype: payments are simulated. AI translations are estimates, not legal advice — order certification for official use.</span></div>
         </div>

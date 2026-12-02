@@ -30,7 +30,8 @@ class Usage:
 
     def as_dict(self) -> dict:
         return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "total_tokens": self.total_tokens,
-                "calls": self.calls, "estimated": self.estimated_calls > 0,
+                "calls": self.calls, "estimated": self.estimated_calls > 0, "estimated_calls": self.estimated_calls,
+                "basis": "none" if not self.calls else "actual" if not self.estimated_calls else "estimated" if self.estimated_calls == self.calls else "mixed",
                 "segments": self.segments, "cached_segments": self.cached_segments}
 
 

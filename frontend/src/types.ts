@@ -98,7 +98,9 @@ export interface Certification {
   label: string;
   pages: number;
   amount: number;
-  status: "open" | "in_progress" | "completed" | "cancelled";
+  status: "open" | "assigned" | "in_progress" | "completed" | "cancelled";
+  stage?: "pending" | "assigned" | "accepted" | "in_progress" | "completed" | "cancelled";
+  ref?: string;
   original_filename: string;
   target_language: string;
   advocate_name?: string | null;
@@ -122,6 +124,9 @@ export interface Job {
   accuracy: number | null;
   payout: number;
   status: string;
+  stage?: string;
+  ref?: string;
+  offer_expires_at?: string | null;
   created_at: string;
   urgency?: Urgency;
   delivery?: string;
@@ -192,14 +197,15 @@ export interface AdminList { submissions: AdminSubmission[]; counts: Record<Admi
 export interface AdminDecisionResult { user_id: string; status: AdminStatus; unchanged: boolean; released_jobs?: number }
 
 // ---------- admin logs ----------
-export type LogKind = "request" | "translation" | "payment" | "auth" | "security" | "error" | "system";
+export type LogKind = "request" | "translation" | "payment" | "auth" | "security" | "error" | "system" | "admin";
 export type LogLevel = "info" | "warn" | "error";
 export interface LogEntry {
   id: string; at: string; kind: LogKind; level: LogLevel; message: string; user: string | null; role: string | null; ip: string | null;
   method: string | null; path: string | null; status: number | null; ms: number | null; meta?: Record<string, unknown> | null;
+  event?: string | null; request_id?: string | null; user_name?: string | null;
 }
 export interface TokenRow { name: string; documents: number; tokens: number; pages: number; avg_tokens: number; tokens_per_page: number; cost_index: number | null; cache_hit_rate: number }
-export interface LogList { logs: LogEntry[]; total: number; offset: number; limit: number; has_more: boolean }
+export interface LogList { logs: LogEntry[]; total: number; offset: number; limit: number; has_more: boolean; page?: number; pages?: number; restricted?: boolean }
 export interface RouteStat { route: string; count: number; errors: number; avg_ms: number; max_ms: number }
 export interface LogSummary {
   hours: number;
@@ -226,3 +232,38 @@ export interface AccountProfile {
   countries: { code: string; name: string }[];
 }
 export interface LanguageSuggestions { basis: "usage" | "default"; popular_target: string[]; popular_source: string[]; recent_target: string[]; recent_source: string[] }
+
+// ---------- admin accounts & operations ----------
+export type AdminRole = "super_admin" | "admin";
+export interface AdminMe { id: string | null; name: string; email: string | null; role: AdminRole; role_label: string; via: "key" | "account"; active: boolean; totp_enabled: boolean; setup_required?: "password" | "2fa" | null; must_change_password?: boolean; last_login_at?: string | null; created_at?: string | null; created_by?: string | null }
+export interface AdminSession { token: string; admin: AdminMe; setup_required: "password" | "2fa" | null; expires_in: number }
+export interface AdminPublicStatus { enabled: boolean; setup_required: boolean; key_login: boolean; two_factor_required: boolean }
+export interface Paged<T> { items: T[]; total: number; page: number; pages: number }
+export interface AdminOverview {
+  users: { customers: number; professionals: number; suspended: number }; kyc: Record<"pending" | "verified" | "rejected" | "not_submitted", number>;
+  orders: { total: number; processing: number; completed: number; failed: number }; jobs: { open: number; in_progress: number; completed: number }; stages?: Record<"pending" | "assigned" | "accepted" | "in_progress" | "completed", number>;
+  payments: { succeeded: number; failed: number; revenue: number; currency: string; symbol: string }; admins: { total: number; active: number };
+}
+export interface AdminUserRow { id: string; name: string; email: string; role: "customer" | "advocate"; provider_type: string | null; country: string | null; kyc_status: string | null; suspended: boolean; created_at: string | null; last_login_at: string | null }
+export interface AdminOrderRow { id: string; created_at: string | null; customer: string | null; customer_id: string; document: string; from: string | null; to: string | null; pages: number | null; status: string; urgency: string | null; payment_status: string | null; accuracy: number | null }
+export interface AdminPaymentRow { id: string; at: string | null; customer: string | null; label: string; document: string | null; amount: number; status: string; method: string | null; invoice_no: string | null; failure_reason: string | null }
+export interface AdminJobRow { ref?: string | null; stage?: string; attempts?: number; assigned_at?: string | null; offer_expires_at?: string | null; reassignments?: number; id: string; created_at: string | null; type: string; label: string; status: string; pages: number | null; amount: number | null; urgency: string | null; due_at: string | null; from: string | null; to: string | null; customer: string | null; professional: string | null; professional_id: string | null }
+export interface AuditRow { id: string; at: string; action: string; actor_name: string; actor_role: string | null; target_type: string; target_id: string; target_label: string; detail: Record<string, unknown>; ip: string | null }
+
+export interface Workload { offered: number; in_progress: number; limit: number; available: boolean }
+export interface AppNotification { id: string; kind: string | null; title: string; body: string; job_id: string | null; read: boolean; created_at: string }
+export interface DispatchCategory { type: string; label: string; translators: number; available: number; busy: number; unavailable: number; pending: number; assigned: number; in_progress: number; completed: number; avg_hours: number | null }
+export interface DispatchOverview {
+  stages: Record<"pending" | "assigned" | "accepted" | "in_progress" | "completed" | "failed", number>; requests: { total: number; processing: number; completed: number; failed: number }; jobs_total: number;
+  categories: DispatchCategory[]; avg_hours: { order_to_complete: number | null; accept_to_complete: number | null; queue_wait: number | null }; avg_translation_seconds: number | null;
+  reassignments: { at: string; job_id: string; ref: string | null; type: string; event: string; professional: string | null; by: string | null; note: string | null }[]; reassignment_total: number;
+  failures: { id: string; ref: string | null; document: string; customer: string | null; error: string; at: string | null }[]; limits: { max_active: number; response_minutes: number; auto: boolean };
+}
+export interface TranslatorRow { id: string; name: string; type: string; provider_type: string; country: string | null; kyc_status: string | null; suspended: boolean; available: boolean; offered: number; in_progress: number; active: number; limit: number; state: string; completed: number; declined: number; timeouts: number; avg_hours: number | null; last_assigned_at: string | null }
+export interface AdminTokenRow { id: string; ref: string | null; document: string; customer: string | null; customer_id: string; size_bytes: number | null; pages: number | null; from: string | null; to: string; type: string; status: string; input_tokens: number; output_tokens: number; total_tokens: number; basis: string; seconds: number | null; started_at: string | null; completed_at: string | null; created_at: string | null }
+export interface TokenOverview extends Paged<AdminTokenRow> {
+  totals: { documents: number; tokens: number; input: number; output: number; estimated_documents: number };
+  by_customer: { customer_id: string; customer: string | null; documents: number; tokens: number; input: number; output: number; pages: number; estimated: number }[];
+  by_translator: { professional_id: string; professional: string | null; jobs: number; documents: number; tokens: number }[]; note: string;
+}
+export interface JobDetail { job: AdminJobRow; document: { name: string | null; size: number | null; pages: number | null; from: string | null; to: string | null; request_ref: string | null; tokens: number | null; seconds: number | null }; timeline: { at: string; event: string; by: string | null; professional: string | null; note: string | null }[] }

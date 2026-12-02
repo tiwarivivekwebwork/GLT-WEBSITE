@@ -10,7 +10,7 @@ from .. import db as database
 from .. import pricing
 from ..config import settings
 from ..security import require_advocate_translator, require_role, require_verified_advocate
-from ..services import files
+from ..services import activity, allocation, files, notifications
 
 router = APIRouter(prefix="/api/advocate", tags=["advocate"])
 any_advocate = Depends(require_role("advocate"))  # signed in as advocate (KYC may still be pending)
@@ -156,7 +156,8 @@ def _job_public(c: dict, detailed: bool = False) -> dict:
         "accuracy": c.get("accuracy"), "payout": pricing.advocate_payout(c["amount"]), "status": c["status"],
         "urgency": pricing.valid_urgency(c.get("urgency")), "delivery": pricing.delivery_label(c["type"], c.get("urgency") or "normal"),
         "due_at": database.serialize({"d": c["due_at"]})["d"] if c.get("due_at") else None,
-        "created_at": database.serialize({"d": c["created_at"]})["d"],
+        "created_at": database.serialize({"d": c["created_at"]})["d"], "ref": c.get("ref"), "stage": allocation.stage(c),
+        "offer_expires_at": database.serialize({"d": c["offer_expires_at"]})["d"] if c.get("offer_expires_at") and c["status"] == "assigned" else None,
     }
     if detailed:  # only the advocate who accepted the job may see the document name
         req = database.translation_requests.find_one({"_id": c["request_id"]}, {"original_filename": 1, "output_format": 1})
@@ -170,30 +171,65 @@ def _job_public(c: dict, detailed: bool = False) -> dict:
 
 @router.get("/jobs")
 def list_jobs(scope: str = "open", type: str | None = None, user: dict = verified_provider):
+    allocation.sweep() if settings.alloc_auto else None   # expire unanswered offers, re-offer the queue
     eligible = pricing.eligible_jobs(user)
     if type and type not in pricing.CERTIFICATION_TYPES:
         raise HTTPException(422, "Unknown certification type")
+    mine = {**allocation.workload(user["_id"]), "available": user.get("available") is not False}
     if scope == "mine":
         rows = database.certifications.find({"advocate_id": user["_id"]}).sort("created_at", -1).limit(200)
-        return {"jobs": [_job_public(c, detailed=True) for c in rows], "eligible": eligible}
+        return {"jobs": [_job_public(c, detailed=c["status"] != "assigned") for c in rows], "eligible": eligible, "workload": mine}
     if type and type not in eligible:
         raise HTTPException(403, f"Your account type can't take {pricing.label(type)} jobs.")
-    query = {"status": "open", "type": type or {"$in": eligible}}
-    rows = list(database.certifications.find(query).sort("created_at", -1).limit(100))
-    rows.sort(key=lambda c: (pricing.URGENCY_RANK[pricing.valid_urgency(c.get("urgency"))], _aware(c["due_at"]) if c.get("due_at") else _aware(c["created_at"])))  # most urgent first
-    return {"jobs": [_job_public(c) for c in rows], "eligible": eligible}
+    # offers made to this translator come first, then the open jobs nobody has been allocated
+    offered = list(database.certifications.find({"status": "assigned", "advocate_id": user["_id"], **({"type": type} if type else {})}).sort("created_at", 1))
+    query = {"status": "open", "type": type or {"$in": eligible}, "declined_by": {"$ne": user["_id"]}}
+    rows = list(database.certifications.find(query).sort("created_at", 1).limit(100))
+    # the manual board keeps its original order (most urgent first); the automatic allocator works strictly oldest-first
+    rows.sort(key=lambda c: (pricing.URGENCY_RANK[pricing.valid_urgency(c.get("urgency"))], _aware(c["due_at"]) if c.get("due_at") else _aware(c["created_at"])))
+    return {"jobs": [_job_public(c) for c in offered + rows], "eligible": eligible, "workload": mine}
 
 
 @router.post("/jobs/{job_id}/accept")
 def accept_job(job_id: str, user: dict = verified_provider):
-    job = database.certifications.find_one_and_update(
-        {"_id": database.oid(job_id), "status": "open", "type": {"$in": pricing.eligible_jobs(user)}},
-        {"$set": {"status": "in_progress", "advocate_id": user["_id"], "accepted_at": database.now()}},
-        return_document=ReturnDocument.AFTER,
-    )
-    if not job:  # taken by someone else, or not a job type this account may do (atomic: only one can win)
-        raise HTTPException(409, "This job is no longer available to you — it was taken, or it isn't a job type your account can do.")
+    try:
+        job = allocation.accept(database.oid(job_id), user)
+    except PermissionError as err:
+        raise HTTPException(409, str(err))
+    if not job:  # taken by someone else, offered to someone else, or not a job type this account may do (atomic: only one can win)
+        raise HTTPException(409, "This job is no longer available to you — it was taken, offered to someone else, or it isn't a job type your account can do.")
     return {"job": _job_public(job, detailed=True), "message": "Job accepted. Download the document and upload your certified version when ready."}
+
+
+class DeclineBody(BaseModel):
+    reason: str = Field(default="", max_length=300)
+
+
+@router.post("/jobs/{job_id}/decline")
+def decline_job(job_id: str, body: DeclineBody = DeclineBody(), user: dict = verified_provider):
+    """Turn down a job offered to you. It returns to the queue (keeping its place) and goes to the next translator."""
+    job = database.certifications.find_one({"_id": database.oid(job_id), "advocate_id": user["_id"], "status": "assigned"})   # only YOUR open offer
+    back = allocation.release(job["_id"], "declined", by=user.get("name") or "translator", note=body.reason.strip(), exclude=True, only=("assigned",)) if job else None
+    if not back:
+        raise HTTPException(409, "There is no offer to decline — it may have expired or already been answered.")
+    return {"message": "Declined. The job was offered to the next available translator."}
+
+
+class AvailabilityBody(BaseModel):
+    available: bool
+
+
+@router.get("/availability")
+def get_availability(user: dict = verified_provider):
+    return {"available": user.get("available") is not False, **allocation.workload(user["_id"])}
+
+
+@router.post("/availability")
+def set_availability(body: AvailabilityBody, user: dict = verified_provider):
+    """Switch yourself on/off for new work. Going off returns your un-accepted offers to the queue."""
+    returned = allocation.set_available(user, body.available)
+    activity.log("system", f"Translator set to {'available' if body.available else 'unavailable'}", "info", user=user["_id"], role="advocate", event="availability", available=body.available)
+    return {"available": body.available, "returned_offers": returned, **allocation.workload(user["_id"])}
 
 
 def _my_job(job_id: str, user: dict) -> dict:
@@ -203,9 +239,19 @@ def _my_job(job_id: str, user: dict) -> dict:
     return job
 
 
+def _started(job: dict) -> dict:
+    """Only an accepted job's documents are released; the first download marks the job as in progress (work has begun)."""
+    if job["status"] not in ("in_progress", "completed"):
+        raise HTTPException(409, "Accept the job first to see its documents.")
+    if job["status"] == "in_progress" and not job.get("started_at"):
+        database.certifications.update_one({"_id": job["_id"], "started_at": {"$exists": False}}, {"$set": {"started_at": database.now()}})
+        allocation.event(job["_id"], "started", "translator")
+    return job
+
+
 @router.get("/jobs/{job_id}/original")
 def job_original(job_id: str, user: dict = verified_provider):
-    job = _my_job(job_id, user)
+    job = _started(_my_job(job_id, user))
     req = database.translation_requests.find_one({"_id": job["request_id"]})
     path = settings.upload_dir / str(req["client_id"]) / req.get("stored_filename", "") if req else None
     if not req or not path.exists():
@@ -215,7 +261,7 @@ def job_original(job_id: str, user: dict = verified_provider):
 
 @router.get("/jobs/{job_id}/draft")
 def job_draft(job_id: str, user: dict = verified_provider):
-    job = _my_job(job_id, user)
+    job = _started(_my_job(job_id, user))
     req = database.translation_requests.find_one({"_id": job["request_id"]})
     path = settings.upload_dir / str(req["client_id"]) / req.get("translated_filename", "") if req else None
     if not req or not req.get("translated_filename") or not path.exists():
@@ -250,6 +296,10 @@ def complete_job(job_id: str, certified_file: UploadFile = File(...), notes: str
     if not done:
         path.unlink(missing_ok=True)
         raise HTTPException(409, "This job is no longer in progress.")
+    allocation.event(job["_id"], "completed", user.get("name") or "translator", user, notes.strip()[:200])
+    notifications.notify(job["customer_id"], "Your certified translation is ready", f"Your {pricing.label(job['type'])} order is complete. Download it from Certifications.", kind="completed", job_id=job["_id"], request_id=job.get("request_id"))
+    activity.log("translation", f"Certification completed: {pricing.label(job['type'])}", "info", user=user["_id"], role="advocate", event="job_completed", job_id=str(job["_id"]), request_id=str(job.get("request_id")))
+    allocation.dispatch(job["type"])   # a slot just freed up: offer the next waiting job
     payout = pricing.advocate_payout(job["amount"])
     database.earnings.insert_one({
         "advocate_id": user["_id"], "job_id": job["_id"], "label": pricing.label(job["type"]), "gross": job["amount"],
