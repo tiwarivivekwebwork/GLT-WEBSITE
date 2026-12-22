@@ -118,6 +118,15 @@ export async function adminAccountLogin(email: string, password: string, code?: 
   if ("token" in data) setAdminToken(data.token);
   return data;
 }
+/** Forgotten admin password: e-mail a one-time link; check it; set the new password. None of these needs (or gives) a session. */
+export const adminForgot = (email: string) => adminPublic<{ expires_in_minutes: number; message: string }>("/admin/auth/forgot-password", { email });
+export async function adminResetCheck(token: string): Promise<{ status: "valid" | "expired" | "invalid" | "used"; message: string; minutes_left?: number }> {
+  const res = await fetch(API + `/admin/auth/reset-password/check?token=${encodeURIComponent(token)}`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(errorMessage(data, "Could not reach the server"));
+  return data;
+}
+export const adminReset = (token: string, password: string) => adminPublic<{ message: string }>("/admin/auth/reset-password", { token, password });
 /** Calls that return a fresh session token (password change, authenticator confirmed): keep it. */
 export async function adminSessionApi(path: string, body?: unknown): Promise<AdminSession> {
   const data = await adminApi<AdminSession>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });

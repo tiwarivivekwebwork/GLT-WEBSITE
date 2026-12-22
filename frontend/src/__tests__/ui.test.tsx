@@ -92,6 +92,23 @@ describe("landing & sign-in", () => {
     expect(localStorage.getItem("glt_theme")).toBe(after);
   });
 
+  it("the Appearance menu sets light / dark / device and a colour theme, and remembers them", () => {
+    render(<Landing user={null} go={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Appearance" }));
+    const pop = within(screen.getByRole("dialog", { name: "Appearance" }));
+    fireEvent.click(pop.getByRole("radio", { name: "Dark" }));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(pop.getByRole("radio", { name: "Emerald" }));
+    expect(document.documentElement.dataset.accent).toBe("emerald");
+    expect(localStorage.getItem("glt_accent")).toBe("emerald");
+    fireEvent.click(pop.getByRole("radio", { name: "Classic navy" }));
+    expect(document.documentElement.dataset.accent).toBeUndefined();
+    fireEvent.click(pop.getByRole("radio", { name: "Device" }));
+    expect(localStorage.getItem("glt_theme")).toBeNull();           // following the device again
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Appearance" })).toBeNull();
+  });
+
   it("professional sign-in has an account-type dropdown and sends the right role", async () => {
     const go = vi.fn();
     mockApi({ "POST /api/auth/login": () => [403, { detail: "This account is registered as customer — please use the customer sign-in." }] });

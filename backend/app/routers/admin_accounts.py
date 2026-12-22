@@ -1,5 +1,8 @@
 """Administrator accounts: first-time setup, sign-in (password + authenticator code), own password / authenticator, and — for the
 single super admin — creating and managing the other admins and reading the full audit trail."""
+import hashlib
+import hmac
+import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -10,7 +13,7 @@ from .. import db as database
 from ..config import settings
 from ..security import (AdminPrincipal, admin_any_scope, admin_key_matches, client_ip, ensure_password_ok, hash_password, make_admin_token,
                         require_admin, require_super, verify_password)
-from ..services import activity
+from ..services import activity, mailer, signup
 from ..services import admin_accounts as accounts
 from .admin import throttle
 
@@ -123,6 +126,110 @@ def login(body: LoginBody, request: Request):
     if not out["setup_required"]:
         accounts.audit(_principal_of(admin), "login", ip=ip)
     return out
+
+
+# ---------- Forgotten password (any admin account, including the super admin) ----------
+# Same safeguards as the customer reset: e-mailed single-use link, keyed hash stored, short life, generic answer, rate limits, every session ended.
+# The authenticator stays in force: an e-mailed link alone never lets anyone in. (A lost phone is the super admin's job to reset, or the server key's.)
+# Tokens use their own hash prefix, so an admin link can't be used on the customer page or the other way round.
+def _rhash(token: str) -> str:
+    return hmac.new(settings.jwt_secret.encode(), f"adminpwreset:{token}".encode(), hashlib.sha256).hexdigest()
+
+
+def _reset_status(rec: dict | None) -> str:
+    if not rec or rec.get("scope") != "admin":
+        return "invalid"
+    if rec.get("used"):
+        return "used"
+    if signup.aware(rec["expires_at"]) <= database.now():
+        return "expired"
+    return "valid"
+
+
+RESET_MESSAGES = {"invalid": "This reset link isn't valid. Please request a new one.", "expired": "This reset link has expired. Please request a new one.",
+                  "used": "This reset link was already used or replaced by a newer one. Please request a new one if you still need it."}
+
+
+class AdminForgotBody(BaseModel):
+    email: str = Field(max_length=254)
+
+
+@router.post("/auth/forgot-password")
+def admin_forgot(body: AdminForgotBody, request: Request):
+    email = _clean_email(body.email)
+    ip = client_ip(request)
+    tag, ipt = activity.account_tag(email), activity.ip_tag(ip)
+    hour_ago = database.now() - timedelta(hours=1)
+    generic = {"ok": True, "expires_in_minutes": settings.reset_token_minutes,
+               "message": f"If an administrator account exists for that email, we've sent a link to reset the password. It works for {settings.reset_token_minutes} minutes."}
+    if database.activity_logs.count_documents({"kind": "security", "meta.event": "admin_reset_requested", "meta.ip_tag": ipt, "at": {"$gte": hour_ago}}) >= settings.reset_max_per_ip_hour:
+        raise HTTPException(429, "Too many reset requests from this network. Please try again in an hour.")
+    base = mailer.link_base(request)
+    if base is None:
+        raise HTTPException(503, "Password reset by e-mail isn't set up on this server yet (PUBLIC_URL is missing). Ask the super admin, or use the server's admin key.")
+    activity.security("admin_reset_requested", "Admin password reset requested", ip=ip, account=tag, ip_tag=ipt, role="admin")
+    admin = database.admins.find_one({"email": email})
+    if not admin or not admin.get("active", True):
+        return generic
+    if database.password_resets.count_documents({"user_id": admin["_id"], "scope": "admin", "created_at": {"$gte": hour_ago}}) >= settings.reset_max_per_hour:
+        return generic
+    token, now = secrets.token_urlsafe(32), database.now()
+    ttl = timedelta(minutes=settings.reset_token_minutes)
+    database.password_resets.update_many({"user_id": admin["_id"], "scope": "admin", "used": False}, {"$set": {"used": True, "superseded_at": now}})
+    database.password_resets.insert_one({"_id": _rhash(token), "user_id": admin["_id"], "scope": "admin", "created_at": now, "expires_at": now + ttl, "purge_at": now + ttl + timedelta(days=1), "used": False})
+    try:
+        mailer.send(email, "Reset your GLT administrator password",
+                    f"Hello {admin.get('name') or 'there'},\n\nWe received a request to reset your administrator password. Open this link to choose a new one:\n\n{base}/admin?reset={token}\n\n"
+                    f"The link works once and expires in {settings.reset_token_minutes} minutes. You will still need your authenticator code to sign in. If you didn't ask for this, ignore this email — your password stays the same.")
+    except mailer.MailError:
+        database.password_resets.delete_one({"_id": _rhash(token)})
+        activity.security("admin_reset_mail_failed", "Could not send the admin password reset e-mail", "error", ip=ip, account=tag, role="admin")
+    return generic
+
+
+@router.get("/auth/reset-password/check")
+def admin_reset_check(token: str):
+    rec = database.password_resets.find_one({"_id": _rhash(token[:200])})
+    st = _reset_status(rec)
+    out = {"status": st, "message": RESET_MESSAGES.get(st, "")}
+    if st == "valid":
+        out["minutes_left"] = max(1, int((signup.aware(rec["expires_at"]) - database.now()).total_seconds() // 60))
+    return out
+
+
+class AdminResetBody(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    password: str = Field(max_length=200)
+
+
+@router.post("/auth/reset-password")
+def admin_reset(body: AdminResetBody, request: Request):
+    ensure_password_ok(body.password)
+    ip, key = client_ip(request), _rhash(body.token)
+    rec = database.password_resets.find_one({"_id": key})
+    st = _reset_status(rec)
+    if st != "valid":
+        activity.security("admin_reset_rejected", f"Admin password reset refused ({st} link)", ip=ip, ip_tag=activity.ip_tag(ip), role="admin")
+        raise HTTPException(400, RESET_MESSAGES[st])
+    admin = database.admins.find_one({"_id": rec["user_id"]})
+    if not admin or not admin.get("active", True):
+        raise HTTPException(400, RESET_MESSAGES["invalid"])
+    if verify_password(body.password, admin["password_hash"]):
+        raise HTTPException(422, "That is your current password. Please choose a different one.")
+    now = database.now()
+    if not database.password_resets.find_one_and_update({"_id": key, "used": False, "expires_at": {"$gt": now}}, {"$set": {"used": True, "used_at": now}}):
+        raise HTTPException(400, RESET_MESSAGES["used"])
+    database.admins.update_one({"_id": admin["_id"]}, {"$set": {"password_hash": hash_password(body.password), "must_change_password": False, "sessions_valid_after": now, "password_changed_at": now}})
+    database.password_resets.update_many({"user_id": admin["_id"], "scope": "admin", "used": False}, {"$set": {"used": True, "superseded_at": now}})
+    tag = activity.account_tag(admin["email"])
+    throttle.succeeded(f"acct:{tag}")            # the owner proved they control the mailbox: lift a sign-in lockout
+    activity.security("admin_reset_completed", "Admin password was reset by e-mail", "info", ip=ip, account=tag, role="admin")
+    accounts.audit(_principal_of(admin), "password_reset_by_email", ip=ip)
+    try:
+        mailer.send(admin["email"], "Your GLT administrator password was changed", "Your administrator password was just changed. If this wasn't you, contact the super admin straight away.")
+    except mailer.MailError:
+        pass
+    return {"ok": True, "message": "Your password has been changed. Sign in with the new password and your authenticator code."}
 
 
 @router.get("/me")

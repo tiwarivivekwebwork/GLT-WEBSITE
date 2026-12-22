@@ -432,7 +432,7 @@ body, .nav, .card, .modal, .topbar, .trust, .section-alt, input, select, textare
 .theme-toggle svg { transition: transform .35s var(--ease); } .theme-toggle:hover svg { transform: rotate(18deg); }
 .theme-toggle.on-dark { width: 36px; height: 36px; background: transparent; border-color: rgba(255,255,255,.45); color: #fff; border-radius: var(--r-sm); }
 .theme-toggle.on-dark:hover { background: rgba(255,255,255,.12); border-color: #fff; }
-.theme-toggle.floating { position: absolute; top: 1rem; right: 1rem; z-index: 5; }
+.theme-toggle.floating { position: static; }
 .auth-main, .admin-login { position: relative; }
 .x-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: var(--r-sm); color: var(--muted); transition: background-color .15s, color .15s; }
 .x-btn:hover { color: var(--heading); }

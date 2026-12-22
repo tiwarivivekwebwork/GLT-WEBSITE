@@ -282,3 +282,69 @@ def test_plain_admin_cannot_read_security_or_admin_action_logs(client, boss):
     assert not {e["kind"] for e in every["logs"]} & {"security", "admin"} and all(e["ip"] is None for e in every["logs"])
     assert "admin" not in client.get("/api/admin/logs/facets", headers=ah).json()["kinds"]
     assert "admin" in client.get("/api/admin/logs/facets", headers=h).json()["kinds"]
+
+
+# ---------- forgotten admin password (super admin included) ----------
+@pytest.fixture
+def mails(monkeypatch):
+    from app.services import mailer
+    sent = []
+    monkeypatch.setattr(settings, "public_url", "https://glt.example.com")
+    monkeypatch.setattr(settings, "reset_max_per_ip_hour", 1000)
+    monkeypatch.setattr(mailer, "send", lambda to, subject, body: sent.append({"to": to, "subject": subject, "body": body}) or "console")
+    return sent
+
+
+def _tok(mail):
+    return mail["body"].split("/admin?reset=")[1].split()[0]
+
+
+def test_super_admin_can_reset_a_forgotten_password_but_keeps_the_authenticator(client, mails):
+    email = make_super(client)
+    h, secret = enrol(client, email, PW)
+    a = client.post("/api/admin/auth/forgot-password", json={"email": email})
+    b = client.post("/api/admin/auth/forgot-password", json={"email": "nobody@glt.com"})
+    assert a.status_code == b.status_code == 200 and a.json() == b.json()          # no account enumeration
+    assert [m["to"] for m in mails] == [email]
+    tok = _tok(mails[0])
+    assert db.password_resets.find_one({"_id": tok}) is None                       # only a keyed hash is stored
+    assert client.get("/api/admin/auth/reset-password/check", params={"token": tok}).json()["status"] == "valid"
+    assert client.get("/api/auth/reset-password/check", params={"token": tok}).json()["status"] == "invalid"   # can't cross over to the customer page
+    time.sleep(1.1)
+    assert client.post("/api/admin/auth/reset-password", json={"token": tok, "password": "short"}).status_code in (400, 422)
+    r = client.post("/api/admin/auth/reset-password", json={"token": tok, "password": "Brand-new-pw-9"})
+    assert r.status_code == 200, r.text
+    assert client.get("/api/admin/me", headers=h).status_code == 401                # old sessions ended
+    assert sign_in(client, email, PW).status_code == 401
+    r = sign_in(client, email, "Brand-new-pw-9")
+    assert r.json() == {"needs_code": True}                                          # the e-mail link alone never signs anyone in
+    assert sign_in(client, email, "Brand-new-pw-9", secret).status_code == 200
+    again = client.post("/api/admin/auth/reset-password", json={"token": tok, "password": "Another-pw-12"})
+    assert again.status_code == 400                                                  # single use
+    assert db.admin_audit.find_one({"action": "password_reset_by_email"}) is not None
+
+
+def test_admin_reset_link_expires_and_a_new_one_replaces_the_old(client, mails):
+    email = make_super(client)
+    client.post("/api/admin/auth/forgot-password", json={"email": email}); first = _tok(mails[0])
+    client.post("/api/admin/auth/forgot-password", json={"email": email}); second = _tok(mails[1])
+    assert client.get("/api/admin/auth/reset-password/check", params={"token": first}).json()["status"] == "used"
+    db.password_resets.update_one({"_id": __import__("app.routers.admin_accounts", fromlist=["x"])._rhash(second)}, {"$set": {"expires_at": db.now() - __import__("datetime").timedelta(minutes=1)}})
+    assert client.get("/api/admin/auth/reset-password/check", params={"token": second}).json()["status"] == "expired"
+    assert client.post("/api/admin/auth/reset-password", json={"token": second, "password": "Brand-new-pw-9"}).status_code == 400
+
+
+def test_a_customer_reset_link_is_useless_on_the_admin_page(client, mails):
+    assert client.get("/api/admin/auth/reset-password/check", params={"token": "x" * 30}).json()["status"] == "invalid"
+    assert client.post("/api/admin/auth/reset-password", json={"token": "x" * 30, "password": "Brand-new-pw-9"}).status_code == 400
+
+
+def test_local_install_without_public_url_still_sends_a_working_link(client, mails, monkeypatch):
+    from app.services import mailer
+    monkeypatch.setattr(settings, "public_url", "")
+    monkeypatch.setattr(mailer, "smtp_configured", lambda: True)
+    email = make_super(client)
+    r = client.post("/api/admin/auth/forgot-password", json={"email": email})                     # host "testserver": not local -> refused
+    assert r.status_code == 503
+    r = client.post("/api/admin/auth/forgot-password", json={"email": email}, headers={"host": "127.0.0.1:8000"})
+    assert r.status_code == 200 and "http://127.0.0.1:8000/admin?reset=" in mails[-1]["body"]

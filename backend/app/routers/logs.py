@@ -314,7 +314,7 @@ def summary(hours: int = Query(24, ge=1, le=24 * 30)):
 
     try:
 
-        load = [round(x, 2) for x in os.getloadavg()]
+        load = [round(x, 2) for x in os.getloadavg()] if hasattr(os, "getloadavg") else [0.0, 0.0, 0.0]
 
     except OSError:
 

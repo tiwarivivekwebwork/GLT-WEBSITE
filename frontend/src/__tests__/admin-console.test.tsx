@@ -90,6 +90,36 @@ describe("roles", () => {
   });
 });
 
+describe("admin forgot password", () => {
+  it("offers 'Forgot your password?' on the admin sign-in and asks for the e-mail link", async () => {
+    mock({ "GET /api/admin/status": () => [200, STATUS], "POST /api/admin/auth/forgot-password": () => [200, { ok: true, expires_in_minutes: 30, message: "m" }] });
+    render(<App />);
+    fireEvent.click(await screen.findByText("Forgot your password?"));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "boss@glt.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send reset link" }));
+    expect(await screen.findByText(/we've sent a link/)).toBeTruthy();
+    expect(calls.find((c) => c.url.endsWith("/admin/auth/forgot-password"))!.body).toEqual({ email: "boss@glt.com" });
+  });
+
+  it("the e-mailed link opens a new-password form, and a used link is explained", async () => {
+    window.history.replaceState(null, "", "/admin?reset=TOKEN123456");
+    mock({ "GET /api/admin/status": () => [200, STATUS], "GET /api/admin/auth/reset-password/check": () => [200, { status: "valid", message: "", minutes_left: 20 }],
+      "POST /api/admin/auth/reset-password": () => [200, { ok: true, message: "ok" }] });
+    render(<App />);
+    fireEvent.change(await screen.findByLabelText(/New password/), { target: { value: "Brand-new-pw-9" } });
+    fireEvent.change(screen.getByLabelText("Confirm new password"), { target: { value: "Brand-new-pw-9" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    expect(await screen.findByText(/Password changed/)).toBeTruthy();
+    expect(calls.find((c) => c.url.endsWith("/admin/auth/reset-password"))!.body).toEqual({ token: "TOKEN123456", password: "Brand-new-pw-9" });
+    cleanup();
+    window.history.replaceState(null, "", "/admin?reset=OLD");
+    mock({ "GET /api/admin/status": () => [200, STATUS], "GET /api/admin/auth/reset-password/check": () => [200, { status: "used", message: "This reset link was already used." }] });
+    render(<App />);
+    expect(await screen.findByText(/already used/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Request a new link" })).toBeTruthy();
+  });
+});
+
 describe("console pages", () => {
   const open = async (label: string, routes: Record<string, Handler>, me = ME()) => {
     setAdminToken("T");

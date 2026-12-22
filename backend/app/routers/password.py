@@ -30,11 +30,7 @@ def _hash(token: str) -> str:
 
 
 def _base_url(request: Request) -> str | None:
-    if settings.public_url:
-        return settings.public_url
-    if mailer.smtp_configured():
-        return None                      # real e-mail but no PUBLIC_URL: refuse rather than trust the Host header
-    return str(request.base_url).rstrip("/")   # local testing: the link is only printed in the backend terminal
+    return mailer.link_base(request)
 
 
 def _status(rec: dict | None) -> str:

@@ -169,7 +169,7 @@ function AddAdmin({ onClose, onCreated, onExpired }: { onClose: () => void; onCr
 const LABEL: Record<string, string> = {
   login: "Signed in", kyc_verified: "Approved KYC", kyc_rejected: "Rejected KYC", kyc_document_viewed: "Viewed a KYC document", user_suspended: "Suspended a user", user_unsuspended: "Restored a user",
   job_release: "Put a job back on the board", job_assign: "Assigned a job", admin_created: "Created an admin", admin_deactivated: "Deactivated an admin", admin_activated: "Reactivated an admin", admin_reset: "Reset an admin's access",
-  password_changed: "Changed password", two_factor_enabled: "Turned on authenticator", super_admin_created: "Super admin created",
+  password_changed: "Changed password", password_reset_by_email: "Reset password by e-mail", two_factor_enabled: "Turned on authenticator", super_admin_created: "Super admin created",
 };
 const detailText = (d: Record<string, unknown>) => Object.entries(d).filter(([, v]) => v != null && v !== "" && typeof v !== "object").map(([k, v]) => `${pretty(k)}: ${String(v)}`).join(" · ");
 

@@ -39,3 +39,15 @@ def send(to: str, subject: str, body: str) -> Literal["email", "console"]:
     except (OSError, smtplib.SMTPException) as exc:
         raise MailError(str(exc)) from exc
     return "email"
+
+
+def link_base(request) -> str | None:
+    """Address used inside e-mailed links. PUBLIC_URL wins. Without it, a request that itself came in on localhost / 127.0.0.1 (a local install)
+    may use its own address: a spoofed Host of 127.0.0.1 only produces a link that opens on the victim's own machine, so it is safe. Any other
+    host with real e-mail configured gets None (refused) rather than trusting the Host header."""
+    if settings.public_url:
+        return settings.public_url
+    host = (request.url.hostname or "").lower()
+    if host in ("localhost", "127.0.0.1", "::1") or not smtp_configured():
+        return str(request.base_url).rstrip("/")
+    return None
